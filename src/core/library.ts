@@ -11,6 +11,7 @@ const localRecord = z.strictObject({
   sessionId: z.string().min(1).max(256).nullable(),
   upgraded: z.literal(true).optional(),
   bindingUnverified: z.literal(true).optional(),
+  previousV3: z.string().max(maxBytes + 128).optional(),
   previousFile: z.string().max(maxBytes).optional(), // IndexedDB only, same atomic put
   file: z.unknown().transform(file => parseFile(file)),
 })
@@ -30,7 +31,7 @@ export interface Storage {
 export function validateRecord(id: string, raw: unknown) {
   const value = localRecord.parse(raw)
   if (value.file.article.id !== id) throw Error('书库标识不匹配。')
-  if ((raw as Stored).file.version !== 3) value.upgraded = true
+  if ((raw as Stored).file.version !== 4) value.upgraded = true
   return value
 }
 export function requireRecord(value: Stored | null | undefined) {
@@ -85,7 +86,7 @@ export class Library {
 
   async previous(id: string) {
     const raw = await this.storage.previous?.(idSchema.parse(id))
-    if (!raw || typeof raw !== 'object' || !('version' in raw) || (raw.version !== 1 && raw.version !== 2) ||
+    if (!raw || typeof raw !== 'object' || !('version' in raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3) ||
       parseFile(raw).article.id !== id) throw Error('未能核对升级前的记录，请使用原有备份。')
     return JSON.stringify(raw)
   }

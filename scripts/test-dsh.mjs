@@ -92,7 +92,15 @@ let saved, originalSession, practice
 let host = await startHost(env, patch)
 try {
   await openPanel(host, async page => {
+    const guide = root(page).locator('.first-read')
+    await expect(guide).toContainText('Q')
+    await expect(action(page,'本篇智能伴读设置')).toContainText('关')
+    await action(page,'跳过引导').click()
     await sidebar(page)
+    await expect(guide).toHaveCount(0)
+    await root(page).locator('button.mode').click()
+    await root(page).getByLabel('快捷键方案').selectOption('classic')
+    await action(page, '保存设置').click()
     await page.screenshot({ path: '.work/dsh-first.png' })
     await paste(page, heading, body, '弄清作者的主要观点，判断例子是否必要。')
     await linkSoThat(page, body)

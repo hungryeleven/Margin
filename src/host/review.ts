@@ -1,3 +1,4 @@
+import { kindsOf } from '../core/marks.ts'
 import { modeLabels, reviewLabels, type Question, type ReadingFile, type ReviewKind } from '../core/model.ts'
 import { currentQuestion } from '../core/questions.ts'
 import type { Anchor } from '../core/text.ts'
@@ -66,7 +67,7 @@ export class ReviewMaterial {
         return { start, text: text.slice(start, end), next: end < text.length ? end : null }
       }
       case 'annotations': return page(doc.annotations, start, m => ({
-        id: m.id, type: m.type, ...excerpt(m.anchor), note: m.note, interpretation: m.interpretation, resolved: m.resolved,
+        id: m.id, type: m.retained ? null : m.type, tags: kindsOf(m), guess: m.guess, choice: m.choice, ...excerpt(m.anchor), note: m.note, interpretation: m.interpretation, resolved: m.resolved,
         review: m.review, vocabulary: m.vocabulary,
       }))
       case 'history': return page(doc.feedback, start, f => ({

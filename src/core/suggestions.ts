@@ -1,3 +1,4 @@
+import { hasKind } from './marks.ts'
 import type { Mark, ReadingFile } from './model.ts'
 import { joinAnchors } from './text.ts'
 import type { Target } from './port.ts'
@@ -13,7 +14,7 @@ export function maySuggest(file: ReadingFile) {
   return !file.completion.finishedAt && file.reading.assistance === 'passive' && !examLocked(file.task)
 }
 export function eligibleWord(mark: Mark) {
-  return mark.type === 'word' && !mark.anchor.orphaned && !mark.anchor.fragments &&
+  return hasKind(mark, 'word') && !mark.anchor.orphaned && !mark.anchor.fragments &&
     /^[a-zA-Z][a-zA-Z'’-]{0,79}$/u.test(mark.anchor.quote)
 }
 export function wordBatch(file: ReadingFile, ids: string[]) {

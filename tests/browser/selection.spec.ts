@@ -10,6 +10,10 @@ const picked = (page: Page) => root(page).locator('.pick-list button')
 const selected = (page: Page) => page.evaluate(() => getSelection()?.toString())
 const held = (page: Page) => page.evaluate(() => Array.from(CSS.highlights.get('margin-held') ?? []).map(r => r.toString()))
 test.beforeEach(async ({ page }) => {
+  // Exercise an existing six-key profile, including upgrades with no saved keys preference.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('margin.v1.active.local')) localStorage.setItem('margin.v1.active.local', 'earlier-profile')
+  })
   await page.goto(pathToFileURL(resolve(process.env.MARGIN_HTML || 'dist/Margin.html')).href)
   await expect(title(page)).toHaveText('What the Tide Leaves Behind')
   await page.evaluate(() => document.fonts.ready)
@@ -110,7 +114,7 @@ test('one identity, hover and nested sentence, joint edits, deletion, undo, redo
   await page.keyboard.press('Control+z')
   await expect(root(page).locator('.sync')).toContainText('已保存')
   const doc = await exportFile(page)
-  expect(doc.version).toBe(3)
+  expect(doc.version).toBe(4)
   const linked = doc.annotations[0]
   expect(linked).toMatchObject({ resolved: true, note: '这个搭配有两个部分。', interpretation: '把……考虑进去' })
   expect(linked.anchor.fragments.map((p: { start: number }) => p.start)).toEqual([4, start])
@@ -166,7 +170,7 @@ test('the real two-turn backup stays anchored offline and expands without modify
   expect((await exportFile(page)).feedback).toEqual(saved.feedback)
 })
 
-test('a v1 IndexedDB book and a v1 JSON backup can both be extended in v3', async ({ page }) => {
+test('a v1 IndexedDB book and a v1 JSON backup can both be extended in v4', async ({ page }) => {
   await paste(page, 'Legacy', text)
   await doubleWord(page, 5)
   await page.keyboard.press('1')
@@ -176,7 +180,7 @@ test('a v1 IndexedDB book and a v1 JSON backup can both be extended in v3', asyn
   delete legacy.task
   delete legacy.completion
   delete legacy.reviews
-  for (const mark of legacy.annotations) delete mark.vocabulary
+  for (const mark of legacy.annotations) { delete mark.vocabulary; delete mark.choice }
   await page.evaluate(async file => {
     const db = await new Promise<IDBDatabase>(ok => { const r = indexedDB.open('margin-reader'); r.onsuccess = () => ok(r.result) })
     await new Promise<void>((ok, fail) => {
@@ -192,8 +196,8 @@ test('a v1 IndexedDB book and a v1 JSON backup can both be extended in v3', asyn
   await page.reload()
   await expect(root(page).locator('mark.word')).toHaveText('took')
   const fromDisk = await exportFile(page)
-  expect(fromDisk.version).toBe(3)
-  expect(fromDisk.annotations).toEqual(initial.annotations)
+  expect(fromDisk.version).toBe(4)
+  expect(fromDisk.annotations).toEqual(legacy.annotations)
   await action(page, '更多标注筛选').click()
   await action(page, '标为已解决').click()
   await expect(root(page).locator('.sync')).toContainText('已保存')

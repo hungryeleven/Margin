@@ -11,6 +11,7 @@ export const askSchema = z.strictObject({
   id: idSchema, revision: z.int().positive(), question: z.string().trim().min(1).max(2000),
   target: targetSchema,
   turnId: idSchema.optional(), inline: z.boolean().optional(), review: z.enum(reviewKinds).optional(),
+  vocabularyIds: z.array(idSchema).min(1).max(batchSize).optional(),
   automatic: z.strictObject({ token: idSchema, ids: z.array(idSchema).min(1).max(batchSize) }).optional(),
   questionId: idSchema.nullable().optional(),
 })

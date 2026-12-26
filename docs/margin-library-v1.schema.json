@@ -26,7 +26,7 @@
             "type": "boolean"
           },
           "file": {
-            "$ref": "margin-v3.schema.json"
+            "$ref": "margin-v4.schema.json"
           }
         },
         "required": [

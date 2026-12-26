@@ -4,6 +4,8 @@ import { askSchema, type AgentStatus, type Ask } from '../core/port.ts'
 import { idSchema, now, uid, type Feedback } from '../core/model.ts'
 import { examLocked } from '../core/questions.ts'
 import { automaticPrompt, grantDuration, maxRounds, maySuggest, wordBatch } from '../core/suggestions.ts'
+import { studyBatch, autoQuestion, vocabularyPrompt, vocabularyQuestion } from '../core/wordReview.ts'
+import { sameLocation } from '../core/text.ts'
 import { headword } from '../core/dictionary.ts'
 import { ReviewMaterial, reviewPrompt } from './review.ts'
 import { checkTarget, locateSchema, noteSchema, readingContext, readSchema, targetOf } from './context.ts'
@@ -104,6 +106,18 @@ export class Coach {
 
   private reserve(active: Active, record: Stored) {
     const { id, automatic, review } = active.request
+    const ids = active.request.vocabularyIds
+    if (ids) {
+      if (automatic || review || active.request.inline) throw Error('一次只能选择一种伴读方式。')
+      const batch = studyBatch(record.file, ids)
+      if (!sameLocation(batch.target.anchor, active.request.target.anchor) ||
+          batch.target.annotationId !== active.request.target.annotationId || active.request.target.parentId)
+        throw Error('预览的词条位置已变化，请重新确认。')
+      active.words = batch.words
+      active.request.target = batch.target
+      active.request.question = vocabularyPrompt
+      return
+    }
     if (!automatic) return
     const grant = this.grants.get(id)
     if (!grant || grant.token !== automatic.token || !grant.left || grant.expires <= Date.now() || review) {
@@ -175,6 +189,10 @@ export class Coach {
       signal.throwIfAborted()
       const latest = await this.load(id)
       permitted(latest, sid)
+      if (request.vocabularyIds) {
+        checkRevision(latest, revision)
+        studyBatch(latest.file, request.vocabularyIds)
+      }
       if (request.automatic) {
         const grant = this.grants.get(id)
         if (!grant || grant.token !== request.automatic.token || grant.expires <= Date.now() || !maySuggest(latest.file)) {
@@ -280,12 +298,22 @@ export class Coach {
       const current = requireRecord(old)
       permitted(current, sid)
       if (active?.cancelled) throw Error('此次提问已取消。')
-      if (active?.words && (!maySuggest(current.file) || active.wrote)) throw Error('本批建议已结束。')
+      if (active?.words) {
+        if (active.wrote || (active.request.automatic && !maySuggest(current.file))) throw Error('本批建议已结束。')
+        const batch = active.request.vocabularyIds ? studyBatch(current.file, active.request.vocabularyIds)
+          : wordBatch(current.file, active.request.automatic!.ids)
+        if (!sameLocation(batch.target.anchor, active.request.target.anchor) ||
+            batch.words.some((w, i) => w.id !== active.words?.[i].id || w.start !== active.words[i].start ||
+              w.end !== active.words[i].end || w.word !== active.words[i].word))
+          throw Error('本批标注位置已变化，不再回写建议。')
+      }
       const target = targetOf(current.file, active?.words ? {} : data, active?.request.target)
       const note: Feedback = {
         ...target, id: feedbackId, kind: data.kind ?? 'hint', source, decision: data.decision,
         parentId: active?.request.target.parentId ?? target.parentId,
-        createdAt: now(), message: data.message, question: active?.words ? '智能伴读 · 本批生词' : (active?.request.question ?? ''),
+        createdAt: now(), message: data.message, question: active?.request.vocabularyIds ? vocabularyQuestion :
+          active?.words ? autoQuestion : (active?.request.question ?? ''),
+        ...(active?.words ? { wordIds: active.words.map(w => w.id) } : {}),
         ...(active?.request.turnId ? { turnId: active.request.turnId } : {}),
       }
       return {

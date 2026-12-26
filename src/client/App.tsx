@@ -38,6 +38,12 @@ export function App({ port }: { port: ReaderPort }) {
     try {
       const { items, damaged } = await port.list()
       const id = preference(lastKey)
+      // Profiles predating explicit key choices used the six-key layout.
+      if (!preference('keys')) {
+        const existing = id || items.length || damaged.length
+        remember('keys', existing ? 'classic' : 'intuitive')
+        if (!existing) remember('firstRead', 'show')
+      }
       const next = items.find(it => !it.archived && it.id === id) ?? items.find(it => !it.archived)
       if (next) choose(await port.open(next.id))
       else if (!items.length && !damaged.length) choose(await port.create(sampleFile()))
@@ -47,7 +53,7 @@ export function App({ port }: { port: ReaderPort }) {
   }, [port, choose, lastKey])
   useEffect(() => { void start() }, [start])
   const open = async (name: WindowName) => {
-    try { session?.captureTime?.(); await session?.flush(); setPanel(name) } catch { /* Reader shows recovery controls. */ }
+    try { session?.capturePosition?.(); session?.captureTime?.(); await session?.flush(); setPanel(name) } catch { /* Reader shows recovery controls. */ }
   }
   function change(p: Preferences) { setPrefs(p); remember('type', JSON.stringify(p)) }
   const close = () => setPanel(undefined)
@@ -65,7 +71,7 @@ export function App({ port }: { port: ReaderPort }) {
       <button onClick={() => void port.create(first.file).then(book => { clear(); choose(book) }).catch(e => setWarning(errorText(e)))}>恢复为副本</button>
       <button onClick={() => download(first.file)}>导出</button><button onClick={clear}>忽略草稿</button>
     </div>}
-    {session ? <Reader key={session.id} session={session} destination={destination} prefs={prefs} changePrefs={change}
+    {session ? <Reader key={session.id} session={session} inLibrary={panel === 'library'} destination={destination} prefs={prefs} changePrefs={change}
       openLibrary={() => void open('library')} openImport={() => void open('import')} revise={() => void open('revise')}
       copy={async () => choose(await session.saveCopy())}/> :
       <div className="landing">

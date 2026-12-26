@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, BookOpen, ChevronRight, Download, FileUp, Pencil, Search } from 'lucide-react'
+import { BookOpen, ChevronRight, Download, FileUp, Pencil, Search } from 'lucide-react'
 import { editable, editMark, now, type Mark } from '../core/model.ts'
 import type { Catalog, Book } from '../core/library.ts'
 import type { ReaderPort } from '../core/port.ts'
@@ -10,6 +10,8 @@ import { groupName, sourceOptions } from '../core/source.ts'
 import { occurrences, vocabulary, type Occurrence, type VocabFilter } from '../core/vocabulary.ts'
 import { type ReadingSession, errorText } from './session.ts'
 import { addDefinitions, localDictionary } from './localDictionary.ts'
+import { ExamOptions, ExamTags, enabledLists, saveLists } from './ExamLists.tsx'
+import { ShelfPage } from './ShelfPage.tsx'
 import { Dialog, downloadJSON } from './ui.tsx'
 import { GroupFilters } from './Groups.tsx'
 import { personalMarks } from './sample.ts'
@@ -22,6 +24,7 @@ type Edit = { item: Occurrence; lemma: string; gloss: string; review: boolean }
 
 export function Vocabulary({ port, active, choose, catalog, initialGroup, close, back }: Props) {
   const [filter, setFilter] = useState<VocabFilter>({ group: initialGroup })
+  const [lists, setLists] = useState(enabledLists)
   const [limit, setLimit] = useState(40)
   const [records, setRecords] = useState<Occurrence[]>([])
   const [loading, setLoading] = useState(true)
@@ -76,7 +79,7 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
     }
     if (examLocked(book.file.task)) throw Error('当前处于严格考试，交卷后再查看。')
     const mark = book.file.annotations.find(m => m.id === item.markId)
-    if (!mark || mark.updatedAt !== item.updatedAt) throw Error('标注已变化，请重新打开生词本。')
+    if (!mark || mark.updatedAt !== item.updatedAt) throw Error('标注已变化，请重新打开词汇本。')
     return { book, mark }
   }
   async function visit(item: Occurrence) {
@@ -126,16 +129,15 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
         <button className="primary" type="submit" disabled={busy}>保存词条</button></footer>
     </form>
   </Dialog>
-  return <Dialog title="生词本" close={close} size="wide">
+  return <ShelfPage title="词汇本" close={close} back={back} busy={busy}>
     <div className="wordbook">
       <div className="row wordbook-tools">
-        <button className="link" onClick={back}><ArrowLeft size={15}/>书库</button>
-        <label className="search"><Search size={15}/><input type="search" aria-label="搜索生词本"
+        <label className="search"><Search size={15}/><input type="search" aria-label="搜索词汇本"
           placeholder="搜索词形、释义或文章" value={filter.search ?? ''} onChange={e => change({ search: e.target.value })}/></label>
         <button className="secondary" disabled={loading || !entries.length || busy} onClick={() => downloadJSON(
           'Margin-' + now().slice(0, 10) + '.vocabulary.json',
           JSON.stringify({ format: 'margin-vocabulary', version: 1, createdAt: now(), entries }, null, 2))}>
-          <Download size={14}/>导出生词本</button>
+          <Download size={14}/>导出词汇本</button>
       </div>
       <div className="row group-filters">
         <GroupFilters {...options} group={filter.group ?? ''} tag={filter.tag ?? ''}
@@ -157,6 +159,7 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
           onChange={e => { setRecent(e.target.checked); change({ since: e.target.checked ? Date.now() - 7 * 86400000 : undefined }) }}/>近 7 天</label>
         <label className="row checkline"><input type="checkbox" checked={!!filter.reviewOnly}
           onChange={e => change({ reviewOnly: e.target.checked })}/>只看复习</label>
+        <ExamOptions value={lists} change={next => { setLists(next); saveLists(next) }}/>
       </div>
       {!!skipped && <p role="alert">{skipped} 篇无法读取，列表与导出只包含可读取的文章。</p>}
       {!!locked && <p className="subtle">已隐藏 {locked} 篇未交卷的严格考试文章。</p>}
@@ -174,6 +177,7 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
               <button className="row vocab-heading" aria-label={'展开词条 ' + entry.lemma} aria-expanded={opened === key}
                 onClick={() => open(key === opened ? '' : key)}>
                 <ChevronRight size={14}/><span className="lemma cut" lang="en">{entry.lemma}</span>
+                <ExamTags lists={lists} term={entry.lemma}/>
                 <span className="cut gloss">{glosses.join(' / ') || def?.gloss || (entry.type === 'phrase' ? '搭配' : '待补释义')}</span>
                 <span className="grow"/><span className="meta">{entry.count} 处 · {entry.articles} 篇</span>
               </button>
@@ -211,10 +215,11 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
         <div className="row"><span className="meta">{entries.length} 个词条 · {entries.reduce((n, entry) => n + entry.count, 0)} 处标注</span>
           <span className="grow"/><button className="link" disabled={busy} onClick={() => input.current?.click()}>
             <FileUp size={15}/>补充本地词典</button>
-          <button className="primary" onClick={close}>返回阅读</button>
+          <button className="secondary" onClick={back} disabled={busy}>返回书库</button>
         </div>
         <details className="dict-help"><summary>词典与统计说明</summary>
           <p className="subtle">内置 {baseDictionary.size} 个示例词条。可用 UTF-8 的 TSV 补充，依次填写词条、简释、词性、音标、例句，以制表符分隔，前两项必填。自定义词典保存在本设备，请另存原文件。</p>
+          <p className="subtle">四、六级标签按当前词条匹配 ECDICT（39cfb96）的 cet4 / cet6 标记，非官方大纲。两表可同时命中。若原形有误，可校正词条。</p>
           <p className="subtle">预置示例标注不计入，主动查词或编辑后收录。相同标注随备份恢复只计一次。教材与真题依据分组或标签中的“教材”“四级”“六级”“真题”“Unit 1”等字样识别。导出包含筛选到的词条、原句与个人理解，恢复请用书库备份。</p>
         </details>
         <input hidden type="file" ref={input} accept=".txt,.tsv" aria-label="导入本地词典" onChange={e => {
@@ -224,5 +229,5 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
         }}/>
       </footer>
     </div>
-  </Dialog>
+  </ShelfPage>
 }

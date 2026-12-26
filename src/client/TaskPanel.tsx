@@ -34,11 +34,9 @@ export function PinnedTask({ task, show, change }: { task: Task; show(): void; c
 export function TaskPanel({ doc, actions, lines }: Props) {
   const task = doc.task
   const q = currentQuestion(task)
-  const scroller = useRef<HTMLDivElement>(null)
   const nav = useRef<HTMLDivElement>(null)
   const [confirm, setConfirm] = useState(false)
   useEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = 0
     const current = nav.current?.querySelector<HTMLElement>('[aria-current="step"]')
     if (current) {
       const parent = nav.current!
@@ -76,7 +74,7 @@ export function TaskPanel({ doc, actions, lines }: Props) {
           onClick={() => actions.jump(item.id)}>{item.number}</button>)}
       </div>
     </div>
-    <div className="rail-scroll task-scroll" ref={scroller}>
+    <div className="rail-scroll task-scroll">
       <div className={'task-stem' + (task.pinned ? ' sticky' : '')}>
         <div className="row">
           <span className="eyebrow">第 {q.number} 题</span>

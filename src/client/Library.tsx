@@ -11,6 +11,7 @@ import { confirmedQuestions, initialQuestions, QuestionEditor } from './Question
 import { errorText, type ReadingSession } from './session.ts'
 import { groupName, inGroup, makeSource, sourceOptions } from '../core/source.ts'
 import { GroupFilters, Organize, SourceFields } from './Groups.tsx'
+import { HistoryPage, ShelfPage } from './ShelfPage.tsx'
 import { Vocabulary } from './Vocabulary.tsx'
 import { practiceFile, sampleFile } from './sample.ts'
 
@@ -24,7 +25,7 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
   const activeId = active?.id
   const [group, setGroup] = useState('')
   const [tag, setTag] = useState('')
-  const [words, showWords] = useState(false)
+  const [review, setReview] = useState<'words' | 'history'>()
   const [organizing, setOrganizing] = useState<Summary[]>()
   const [batch, setBatch] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
@@ -50,8 +51,9 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
       finally { await refresh() }
     })
   }
-  if (catalog && words) return <Vocabulary {...{ port, active, choose, catalog, close }} initialGroup={group}
-    back={() => { showWords(false); void refresh() }}/>
+  const back = () => { setReview(undefined); void refresh() }
+  if (catalog && review === 'words') return <Vocabulary {...{ port, active, choose, catalog, close, back }} initialGroup={group}/>
+  if (catalog && review === 'history') return <HistoryPage {...{ catalog, port, close, back }} active={activeId}/>
   if (catalog && organizing) return <Organize books={organizing} all={catalog.items}
     close={() => { setOrganizing(undefined); void refresh() }} save={async changes => {
       let count = 0
@@ -72,13 +74,15 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
       await refresh(); setOrganizing(undefined)
     }}/>
   const strict = catalog?.items.find(item => item.id === activeId)?.strict
-  return <Dialog title="我的书库" close={close} size="wide">
+  return <ShelfPage title="我的书库" close={close} busy={busy}>
     <div className="row shelf-search">
       <label className="search"><Search size={16}/><input type="search" value={search} data-focus=""
         placeholder="搜索文章标题" aria-label="搜索文章标题" onChange={e => setSearch(e.target.value)}/></label>
-      <button className="secondary" disabled={!catalog || busy || strict} onClick={() => showWords(true)} title={strict ? '交卷后开放' : undefined}>
-        <BookMarked size={16}/>生词本</button>
-      <button className="primary" onClick={add}><Plus size={16}/>导入文章</button>
+      <button className="secondary" disabled={!catalog || busy || strict} onClick={() => setReview('words')} title={strict ? '交卷后开放' : undefined}>
+        <BookMarked size={16}/>词汇本</button>
+      <button className="secondary" disabled={!catalog || busy || strict} onClick={() => setReview('history')}
+        title={strict ? '交卷后开放' : undefined}>问答与复盘</button>
+      <button className="primary" disabled={busy} onClick={add}><Plus size={16}/>导入文章</button>
     </div>
     <div className="row group-filters">
       <GroupFilters {...sourceOptions(catalog?.items ?? [])} {...{ group, tag }} changeGroup={setGroup} changeTag={setTag}/>
@@ -107,15 +111,15 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
       {!items ? <p className="empty">正在打开书库…</p> : !items.length && <p className="empty">
         {search || tag || group ? '没有匹配的文章。' : archived ? '还没有归档的文章。' : '从一篇想读的英文开始。'}
       </p>}
-      {items?.map(item => <div key={item.id} className="row book-row">
+      {items?.map(item => <div key={item.id} className="row book-row" aria-current={item.id === activeId || undefined}>
         {batch && <input type="checkbox" aria-label={'选取「' + item.title + '」'} checked={selected.includes(item.id)}
           onChange={e => setSelected(e.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id))}/>}
         <button className="book-main" disabled={busy || archived || batch} title={item.title}
           onClick={() => void run(async () => { if (item.id === activeId) close(); else choose(await port.open(item.id)) })}>
           <div className="row">{activeId === item.id && <Check size={16}/>}<b className="cut">{item.title}</b></div>
-          {item.source && (item.source.path.length || item.source.tags.length) > 0 && <div className="cut source-path">
-            {groupName(item.source.path) || '未分类'} {item.source.tags.map(t => ' #' + t).join('')}
-          </div>}
+          <div className="cut source-path">
+            {groupName(item.source?.path ?? []) || '未分类'} {item.source?.tags.map(t => ' #' + t).join('')}
+          </div>
           <div className="meta">{item.status}{item.status === '阅读中' && ' · 估算 ' + Math.round(item.estimate * 100) + '%'}
             {item.rounds > Number(item.finished) && ' · 已完成 ' + item.rounds + ' 次'}
             {item.seconds > 0 && ' · ' + elapsed(item.seconds)} · {item.words.toLocaleString()} 词 · {item.count} 条标注
@@ -128,9 +132,10 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
           <button className="link" disabled={busy} onClick={() => void run(async () => {
             try { await port.syncArchive!(item.id, item.revision) } finally { await refresh() }
           })}>{archived ? '归档会话' : '恢复会话'}</button>}
-        {!batch && <IconButton label="整理分组与标签" icon={FolderInput} disabled={busy} onClick={() => setOrganizing([item])}/>}
+        {!batch && <button className="tool organize" aria-label="整理分组与标签" title="整理分组与标签"
+          disabled={busy} onClick={() => setOrganizing([item])}><FolderInput size={16}/><span>整理</span></button>}
         {item.upgraded && port.previous && <IconButton label="下载升级前的 JSON" icon={History} disabled={busy}
-          onClick={() => void run(async () => downloadJSON(item.title.slice(0, 85) + '.v01.margin.json', await port.previous!(item.id)))}/>}
+          onClick={() => void run(async () => downloadJSON(item.title.slice(0, 85) + '.original.margin.json', await port.previous!(item.id)))}/>}
         <IconButton label="导出这篇文章的 JSON" disabled={busy} icon={Download} onClick={() => void run(async () => {
           if (item.id === activeId && exportCurrent) exportCurrent()
           else download((await port.open(item.id)).file)
@@ -146,13 +151,13 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
       <button className="link" disabled={busy} onClick={() => void run(async () => choose(await port.create(practiceFile())))}>
         <ListChecks size={15}/>添加逐题练习
       </button>
-      <span className="grow"/><button className="secondary" onClick={close}>完成</button>
+      <span className="grow"/><button className="secondary" disabled={busy} onClick={close}>完成</button>
       <button className="primary" disabled={busy || !catalog?.items.length} onClick={() => void run(async () => {
         const backup = await backupShelf(port)
         downloadJSON('Margin-' + backup.createdAt.slice(0, 10) + '.library.json', JSON.stringify(backup))
       })}><Download size={14}/>备份整库</button>
     </footer>
-  </Dialog>
+  </ShelfPage>
 }
 
 export async function readInput(file: File) {

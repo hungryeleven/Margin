@@ -2,8 +2,9 @@ import * as React from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowUp, Bookmark, BookOpen, Check, ChevronDown, CircleHelp, Clock3, Download, Ellipsis, Feather, FilePen,
   BookCheck, Eye, EyeOff, ListChecks, PanelRight, Pause, Play, Plus, Redo2, SlidersHorizontal, Undo2, X } from 'lucide-react'
-import { annotate, editMark, kinds, modeLabels, now, recent, removeMark, reviewLabels, uid, type Feedback, type Kind, type Mark, type ReviewKind, type Task } from '../core/model.ts'
-import { countWords, difficulty, joinAnchors, paragraphAt, paragraphs, partsOf, sameLocation, type Anchor } from '../core/text.ts'
+import { marksAt, vocabularyKind, type LabelAction } from '../core/marks.ts'
+import { toggleMark, editMark, kinds, modeLabels, now, recent, removeMark, reviewLabels, uid, type Feedback, type Mark, type ReviewKind, type Task } from '../core/model.ts'
+import { countWords, joinAnchors, paragraphAt, paragraphs, partsOf, sameLocation, type Anchor } from '../core/text.ts'
 import type { Target } from '../core/port.ts'
 import { useAssistant, useProgress } from './hooks.ts'
 import { highlight, jump, paragraphAnchor, selectionIn, showHeld, visibleAnchor } from './selection.ts'
@@ -19,10 +20,11 @@ import { Finish } from './Finish.tsx'
 import { completed, setBookmark } from '../core/reading.ts'
 import { TimeDialog } from './Time.tsx'
 import { DefinitionCard, lookUpMark, type WordCard } from './Definition.tsx'
+import { studyBatch, vocabularyQuestion } from '../core/wordReview.ts'
 import { AutoDialog, useAutomatic } from './Automatic.tsx'
 import { confirmedQuestions, QuestionDialog, type QuestionsDraft } from './Questions.tsx'
 import { addEvidence, currentQuestion, examLocked, switchQuestion } from '../core/questions.ts'
-import type { TaskActions } from './TaskPanel.tsx'
+import { TaskPanel, type TaskActions } from './TaskPanel.tsx'
 
 const noFeedback: Feedback[] = []
 function initialLayout(session: ReadingSession): Layout {
@@ -32,6 +34,7 @@ function initialLayout(session: ReadingSession): Layout {
 }
 
 interface ReaderProps {
+  inLibrary: boolean
   session: ReadingSession
   destination?: { markId: string }
   prefs: Preferences
@@ -62,7 +65,7 @@ function MoreMenu({ close, plan, revise, exportFile, help, questions, timer, fin
   </div>
 }
 
-export function Reader({ session, destination, prefs, changePrefs, openLibrary, openImport, revise, copy }: ReaderProps) {
+export function Reader({ session, inLibrary, destination, prefs, changePrefs, openLibrary, openImport, revise, copy }: ReaderProps) {
   const { doc, error, dirty, canUndo, canRedo } = useSyncExternalStore(session.subscribe, session.get)
   const { article, reading, annotations, task } = doc
   const locked = examLocked(task)
@@ -76,24 +79,37 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
   const words = useMemo(() => countWords(text), [text])
   const [popup, setPopup] = useState<Popup>()
   const [controls, setControls] = useState(loadControls)
+  const [learning, learn] = useState(() => preference('firstRead') === 'show')
+  const dismissGuide = () => { remember('firstRead', 'done'); learn(false) }
   const [inline, setInline] = useState<InlineThread>()
   const [card, setCard] = useState<WordCard>()
   const closeCard = useCallback(() => setCard(undefined), [])
   const word = card && annotations.find(m => m.id === card.id)
   const closeInline = useCallback(() => setInline(undefined), [])
+  const [wordTurn, setWordTurn] = useState<string>()
   const [requestingReview, setReview] = useState(false)
   const [bubble, setBubble] = useState<Bubble>()
   const [adding, setAdding] = useState(false)
+  // Keep one keyboard target until the reader moves on. The native selection
+  // can disappear when React splits text nodes to paint the first label.
+  const quick = useRef<{ anchor: Anchor; id?: string } | null>(null)
   const gesture = useRef({ append: false, precise: false })
   const [active, setActive] = useState<string | null>(null)
   const [layout, setLayout] = useState(() => initialLayout(session))
   const [unpainted, setUnpainted] = useState(false)
-  const previousLayout = useRef<Layout>(layout === 'focus' ? (task ? 'task' : 'standard') : layout)
+  const previousLayout = useRef<Layout>(layout === 'focus' ?
+    (preference('beforeFocus.' + session.id) === 'task' || !preference('beforeFocus.' + session.id) && task ? 'task' : 'standard') : layout)
   const focus = layout === 'focus'
-  const [panel, setPanel] = useState(layout === 'task' || preference('rail') !== 'closed')
+  const [panel, setPanel] = useState(preference('rail') !== 'closed')
   const [tab, setTab] = useState<Tab>(layout === 'task' ? 'task' : 'notes')
   const [notice, setNotice] = useState('')
-  const [narrow, setNarrow] = useState(false)
+  const [width, setWidth] = useState(0)
+  const narrow = width > 0 && width < 870
+  const split = width >= prefs.width + 850
+  const taskOpen = layout === 'task'
+  const separateTask = taskOpen && split
+  const combined = taskOpen && !split
+  const positions = useRef({ notes: 0, coach: 0, task: 0, question: '', active: '' })
   const [pinned, setPinned] = useState<Target>()
   const awaiting = useRef<{ target: Target; turnId: string; inline?: boolean } | null>(null)
   const [reattach, setReattach] = useState<{ original: Mark; draft: Mark }>()
@@ -125,7 +141,22 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
     const paper = area.current?.querySelector<HTMLElement>('[data-article]')
     if (paper && problem && layout === 'task') return highlight(paper, lines, problem.evidence, 'margin-evidence')
   }, [lines, annotations, feedback, problem?.evidence, layout])
+  const wasInLibrary = useRef(false)
+  useLayoutEffect(() => {
+    if (wasInLibrary.current && !inLibrary) area.current?.focus({ preventScroll: true })
+    wasInLibrary.current = inLibrary
+  }, [inLibrary])
   const showPanel = panel && !focus
+  const visibleTab = combined ? tab : tab === 'task' ? 'notes' : tab
+  useLayoutEffect(() => {
+    const desk = root.current
+    if (!desk) return
+    const saved = positions.current
+    const list = desk.querySelector<HTMLElement>('.rail-scroll:not(.task-scroll)')
+    if (list) list.scrollTop = saved[visibleTab]
+    const questions = desk.querySelector<HTMLElement>('.task-scroll')
+    if (questions) questions.scrollTop = saved.question === problem?.id ? saved.task : 0
+  }, [visibleTab, showPanel, separateTask, problem?.id])
   const last = recent(doc)
   const currentTarget: Target = pinned ?? (reading.selection
     ? { anchor: reading.selection, annotationId: null, parentId: null }
@@ -140,15 +171,28 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
   }
   function switchLayout(next: Layout) {
     session.capturePosition?.()
-    if (!focus) previousLayout.current = layout
+    if (next === 'focus' && !focus) {
+      previousLayout.current = layout
+      remember('beforeFocus.' + session.id, layout)
+    }
     setLayout(next)
     remember('layout.' + session.id, next)
     setBubble(undefined)
     if (next !== 'focus') {
       setUnpainted(false)
-      setPanel(true)
-      setTab(next === 'task' ? 'task' : 'notes')
+      if (!focus || next !== previousLayout.current) {
+        if (!split) setPanel(true)
+        if (!split || tab === 'task') setTab(next === 'task' ? 'task' : 'notes')
+      }
     }
+  }
+  function toggleQuestions() {
+    if (combined && (!showPanel || tab !== 'task')) {
+      setPanel(true); setTab('task')
+    } else if (taskOpen) {
+      switchLayout('standard')
+      if (narrow) setPanel(false)
+    } else switchLayout('task')
   }
   function reveal(which: Tab) {
     if (focus) switchLayout(previousLayout.current)
@@ -158,7 +202,7 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
     session.capturePosition?.()
     if (focus && open) switchLayout(previousLayout.current)
     setPanel(open)
-    remember('rail', open ? 'open' : 'closed')
+    if (!narrow) remember('rail', open ? 'open' : 'closed')
   }
   function locate(offset: number) {
     if (area.current) jump(area.current, lines, offset)
@@ -179,6 +223,11 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
   }, [destination, session, lines])
   function arrive(item: Feedback) {
     if (examLocked(session.doc.task)) return
+    if (wordTurn && item.turnId === wordTurn) {
+      setWordTurn(undefined)
+      if (popup !== 'finish') toast('集中查词已保存 · 可从伴读栏或阅读总结查看')
+      return
+    }
     if (automatic.accept(item.turnId)) {
       toast('智能伴读 · ' + item.message.slice(0, 75) + (item.message.length > 75 ? '…' : ''))
       return
@@ -208,6 +257,7 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
   })
   const automatic = useAutomatic(session, assistant, toast)
   function cancelAnswer() {
+    setWordTurn(undefined)
     automatic.cancelPending()
     awaiting.current = null
     setReview(false)
@@ -215,7 +265,7 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
     void assistant.cancel()
   }
   function askInline() {
-    const anchor = session.doc.reading.selection
+    const anchor = session.doc.reading.selection ?? quick.current?.anchor
     if (!anchor || reattach) return
     if (!canAsk) {
       toast(locked ? '严格考试交卷前暂停伴读' : connected ? '当前为静默模式' : '原位提问需要 DSH 插件')
@@ -226,7 +276,9 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
       return
     }
     assistant.clearError()
-    setInline({ target: { anchor, annotationId: null, parentId: null }, preferred: bubble?.preferred, draft: '' })
+    const id = bubble?.targetId ?? quick.current?.id
+    const mark = id && marksAt(session.doc.annotations, anchor).find(m => m.id === id)
+    setInline({ target: { anchor, annotationId: mark ? mark.id : null, parentId: null }, preferred: bubble?.preferred, draft: '' })
     setBubble(undefined)
   }
   function sendInline() {
@@ -238,6 +290,7 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
     area.current?.focus({ preventScroll: true })
   }
   const clear = useCallback(() => {
+    quick.current = null
     window.getSelection()?.removeAllRanges()
     setAdding(false)
     setBubble(undefined)
@@ -269,18 +322,22 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
   const questions = () => { session.capturePosition?.(); setPopup('questions') }
   const edit = (mark: Mark) => { clear(); setPopup({ mark, anchor: mark.anchor }) }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = root.current!
     let compact: boolean | undefined
     const adjust = () => {
-      const small = node.clientWidth < 870
+      const w = node.clientWidth
+      if (!w) return
+      const small = w < 870
+      setWidth(w)
       if (small !== compact) {
-        setNarrow(small)
         if (small) setPanel(false)
-        else if (compact) setPanel(initialLayout(session) === 'task' || preference('rail') !== 'closed')
+        else if (compact || initialLayout(session) === 'task' && w < prefs.width + 850) {
+          setPanel(initialLayout(session) === 'task' && w < prefs.width + 850 || preference('rail') !== 'closed')
+        }
         compact = small
       }
-      setBubble(undefined)
+      if (!node.querySelector('.quick-note')) setBubble(undefined)
     }
     const observer = new ResizeObserver(adjust)
     observer.observe(node)
@@ -312,7 +369,12 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
     if (!rects.length) return
     const linked = [...session.doc.annotations, ...session.doc.feedback].find(m => m.anchor.fragments && ids.includes(m.id))
     if (linked) setActive(linked.id)
-    setBubble({ ids, first: rects[0], last: rects[rects.length - 1] })
+    const mark = ids.length === 1 && session.doc.annotations.find(m => m.id === ids[0])
+    if (mark) {
+      setActive(mark.id); setPinned(undefined)
+      saveSelection(mark.anchor)
+      setBubble({ anchor: mark.anchor, targetId: mark.id, explicit: true, first: rects[0], last: rects[rects.length - 1] })
+    } else setBubble({ ids, first: rects[0], last: rects[rects.length - 1] })
   }, [session])
   const feedbackClick = useCallback((item: Feedback) => {
     setPinned({ anchor: item.anchor, parentId: item.id, annotationId: item.annotationId })
@@ -320,8 +382,11 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
   }, [clear, focus])
   function chooseItem(item: Mark | Feedback) {
     setActive(item.id)
-    if (isMark(item)) edit(item)
-    else feedbackClick(item)
+    if (!isMark(item)) { feedbackClick(item); return }
+    if (bubble?.ids) {
+      saveSelection(item.anchor); setPinned(undefined)
+      setBubble({ ...bubble, ids: undefined, anchor: item.anchor, targetId: item.id, explicit: true })
+    } else edit(item)
   }
 
   function attach(anchor: Anchor) {
@@ -337,7 +402,8 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
       return
     }
     const patch = Object.fromEntries(changed.map(key => [key, draft[key]]))
-    session.update(editMark(session.doc, original.id, { anchor, ...patch }), { undoable: true })
+    try { session.update(editMark(session.doc, original.id, { anchor, ...patch }), { undoable: true }) }
+    catch (e) { toast(errorText(e)); return }
     setPinned(undefined)
     setReattach(undefined); clear(); toast('已重新关联原文'); setActive(original.id)
   }
@@ -354,27 +420,53 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
       const held = session.doc.reading.selection
       const anchor = append && held ? joinAnchors(text, [held, hit.anchor]) : hit.anchor
       setAdding(false); setActive(null); setPinned(undefined)
-      setBubble({ ...hit, anchor, preferred: hit.anchor.start })
+      const exact = marksAt(session.doc.annotations, anchor)
+      setBubble({ ...hit, anchor, preferred: hit.anchor.start,
+        ...(exact.length > 1 && !reattach ? { ids: exact.map(m => m.id) } : {}) })
       saveSelection(anchor)
     } catch (e) { toast(errorText(e)) }
   }
-  function commit(kind: Kind, anchor?: Anchor, data?: MarkChange) {
+  function commit(kind: LabelAction, anchor?: Anchor, data?: MarkChange, targetId = bubble?.targetId) {
     if (!anchor) return
-    if (!data && kind === 'note') { setPopup({ anchor }); clear(); return }
     try {
-      let next = annotate(session.doc, anchor, kind, data?.note, data?.interpretation)
-      if (data?.resolved || data?.review || data?.vocabulary) next = editMark(next, recent(next)!.id, data)
-      if (!locked && controls.local && (kind === 'word' || kind === 'phrase')) {
-        const result = lookUpMark(next, recent(next)!, false)
+      const file = session.doc
+      const group = marksAt(file.annotations, anchor)
+      if (!targetId && group.length > 1) { toast('请先选定一条旧标注'); return }
+      const old = targetId ? group.find(m => m.id === targetId) : group[0]
+      if (!data && kind === 'note') { setPopup({ anchor, mark: old }); clear(); return }
+      let next = toggleMark(file, anchor, kind, targetId)
+      const item = marksAt(next.annotations, anchor).find(m => !old || old.id === m.id)
+      if (data && item) next = editMark(next, item.id, data)
+      const added = item && vocabularyKind(item) && (!old || vocabularyKind(old) !== vocabularyKind(item))
+      closeCard()
+      if (item && added && !locked && controls.local !== 'off') {
+        const result = lookUpMark(next, item, false)
         next = result.file
-        setCard(result.card)
+        if (controls.local === 'local') setCard(result.card)
       }
       session.update(next, { undoable: true })
-      automatic.add(recent(next)!)
-      setActive(next.reading.lastAnnotationId); setPinned(undefined)
+      if (item && !old && added) automatic.add(item)
+      if (learning) dismissGuide()
+      if (item?.retained) toast('已取消高亮 · 笔记和学习记录仍在标注栏')
+      else if (!item) toast('已取消标注 · Ctrl Z 撤销')
+      setActive(item?.id ?? null); setPinned(undefined)
       if (tab === 'coach' && !assistant.busy && !assistant.question) setTab('notes')
       clear(); close()
+      quick.current = { anchor, id: item?.id }
+      area.current?.focus({ preventScroll: true })
     } catch (e) { toast(errorText(e)) }
+  }
+  function saveQuickNote(note: string) {
+    if (!bubble?.anchor || !bubbleMark && !note.trim()) return
+    if (!bubbleMark) {
+      commit('note', bubble.anchor, { type: 'note', note, interpretation: '', resolved: false })
+    } else {
+      const next = editMark(session.doc, bubbleMark.id, { note })
+      session.update({ ...next, reading: { ...next.reading, selection: null } }, { undoable: true })
+      clear(); setActive(bubbleMark.id)
+      area.current?.focus({ preventScroll: true })
+    }
+    toast('备注已保存')
   }
   function localLookup(mark: Mark) {
     if (locked) return
@@ -425,11 +517,13 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
   }
   function linkEvidence() {
     const { task, reading } = session.doc
-    if (!task || !reading.selection || reattach) return
+    const anchor = reading.selection ?? quick.current?.anchor
+    if (!task || !anchor || reattach) return
     try {
-      const next = addEvidence(task, text, reading.selection)
+      const next = addEvidence(task, text, anchor)
       session.update({ ...session.doc, task: next, reading: { ...reading, selection: null } })
       clear()
+      quick.current = { anchor }
       toast('已关联第 ' + currentQuestion(next)!.number + ' 题证据')
     } catch (e) { toast(errorText(e)) }
   }
@@ -452,6 +546,16 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
       if (task) { updateTask({ ...task, submittedAt: now() }); toast('已交卷，作答和证据已保存到本篇') }
     },
   }
+  async function analyze(ids: string[]) {
+    if (!canAsk || assistant.busy) return
+    try {
+      const { target } = studyBatch(session.doc, ids)
+      const turnId = uid()
+      automatic.stop()
+      setWordTurn(turnId)
+      if (!await assistant.send(target, vocabularyQuestion, { turnId, vocabularyIds: ids })) setWordTurn(undefined)
+    } catch (e) { toast(errorText(e)) }
+  }
   async function complete(kind?: ReviewKind) {
     if (kind && (!canAsk || assistant.busy)) return
     automatic.stop()
@@ -470,7 +574,7 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
   }
   const command = useRef<(e: KeyboardEvent) => void>(() => {})
   command.current = e => {
-    if (e.defaultPrevented || e.isComposing || e.altKey || !root.current?.getClientRects().length ||
+    if (inLibrary || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat || e.altKey || !root.current?.getClientRects().length ||
       document.querySelector('dialog[open]') || (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable=true]'))) return
     if (!root.current?.contains(e.target as Node) && e.target !== document.body && !bubble) return
     const key = e.key.toLowerCase()
@@ -481,7 +585,7 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
       if (popup) close()
       else if (inline) closeInline()
       else if (card) closeCard()
-      else if (bubble || reattach || reading.selection) cancelSelection()
+      else if (bubble || reattach || reading.selection || quick.current) cancelSelection()
       else if (focus) switchLayout(previousLayout.current)
       else if (narrow) setPanel(false)
     } else if (popup || inline && !inline.turnId && !inline.reply) return
@@ -489,14 +593,15 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
     else if (key === 'b') togglePanel(!showPanel)
     else if (key === 'f') switchLayout(focus ? previousLayout.current : 'focus')
     else if (key === 'a') focusTarget()
-    else if (key === 'q' && reading.selection && !reattach) askInline()
-    else if (key === 'e' && reading.selection && task && !reattach) linkEvidence()
+    else if (key === 'q' && (reading.selection || quick.current) && !reattach) askInline()
+    else if (key === 'e' && (reading.selection || quick.current) && task && !reattach) linkEvidence()
     else if (key === 'enter' && reattach && reading.selection) attach(reading.selection)
-    else if (/^[1-6]$/.test(key) && reading.selection && !reattach) {
-      if (controls.keys === 'classic') commit(kinds[Number(key) - 1], reading.selection)
-      else if (key === '1') commit(difficulty(reading.selection), reading.selection)
-      else if (key === '2') commit('key', reading.selection)
-      else return
+    else if (/^[1-6]$/.test(key) && (reading.selection || quick.current) && !reattach && !bubble?.ids) {
+      const anchor = reading.selection ?? quick.current?.anchor
+      const kind = controls.keys === 'classic' ? kinds[Number(key) - 1] :
+        key === '1' ? 'auto' : key === '2' ? 'key' : key === '3' && controls.keys === 'intuitive' ? 'doubt' : undefined
+      if (!kind) return
+      commit(kind, anchor, undefined, reading.selection ? bubble?.targetId : quick.current?.id)
     }
     else return
     e.preventDefault(); e.stopPropagation()
@@ -520,12 +625,26 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
   const compactTitle = reading.progress > .07
   const percent = Math.round(reading.progress * 100)
   const layers = bubble?.ids ? [...annotations, ...feedback].filter(i => bubble.ids!.includes(i.id)) : []
+  const bubbleMark = bubble?.anchor && !bubble.ids
+    ? marksAt(annotations, bubble.anchor).find(m => !bubble.targetId || m.id === bubble.targetId) : undefined
   const sample = text === sampleText
-  const style = { '--size': prefs.size + 'px', '--leading': prefs.leading, '--measure': prefs.width + 'px' } as React.CSSProperties
+  const guide = learning && sample && !focus && !locked && <section className="first-read" aria-label="首次阅读引导">
+    <div className="row"><b>试着读一段</b><span className="grow"/>
+      <button className="link" onClick={dismissGuide} aria-label="跳过引导">跳过</button></div>
+    <p>双击一个词，或拖选一句话。按 <kbd>1</kbd> 标记{controls.keys === 'classic' ? '生词' : '不懂'}，再按一次取消。</p>
+    <p>{canAsk ? <>需要线索时，选中原文按 <kbd>Q</kbd> 提问。</> :
+      '标出生词后，点标注旁的书本图标查本地词典。'}</p>
+  </section>
+  // Use the same reference column with or without either rail. Only shift
+  // left when the remaining right margin can no longer accommodate the rails.
+  const idealX = Math.max(68, (width - 350 - prefs.width) / 2, width - 350 - 400 - 160 - prefs.width)
+  const style = { '--size': prefs.size + 'px', '--leading': prefs.leading, '--measure': prefs.width + 'px',
+    '--origin': idealX + 'px', '--reader-width': width + 'px' } as React.CSSProperties
 
   return <div className={'reader font-' + prefs.font + (focus ? ' focused' + (unpainted ? ' unpainted' : '') : '') + (showPanel ? ' with-panel' : '')}
-    style={style} ref={root}
+    style={style} ref={root} inert={inLibrary}
     onPointerDown={e => {
+      quick.current = null
       if (!(e.target as HTMLElement).closest('.bubble')) setBubble(undefined)
       if (!(e.target as HTMLElement).closest('.inline-card')) closeInline()
       if (!(e.target as HTMLElement).closest('.definition')) closeCard()
@@ -540,6 +659,11 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
       </div>
       <div className="bar-name cut">{compactTitle || focus ? title : ''}</div>
       <div className="grow"/>
+      {connected && !automatic.state &&
+        <button className="auto-start row" disabled={!automatic.allowed} aria-label="本篇智能伴读设置"
+          title={automatic.allowed ? '限次合并新标生词。单次提问请按 Q，读后可集中查词。' :
+            locked ? '严格考试交卷后才可开启' : done ? '本篇已读完，可在再次阅读时开启' : '需启用按需伴读'}
+          onClick={() => setPopup('auto')}><Feather size={15}/><span>智能伴读 · </span>关</button>}
       {automatic.state && <button className="auto-stop row" aria-label="关闭智能伴读" title="关闭智能伴读并清空待发送生词"
         onClick={() => { automatic.stop(); toast('智能伴读已关闭') }}>
         <Feather size={14}/><span>智能伴读 · </span>{automatic.state.left ? '余 ' + automatic.state.left + ' 轮' : '建议中'}
@@ -564,6 +688,8 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
           hasTask={!!task} done={done} exportFile={exportFile} help={showHelp} revise={() => { close(); revise() }}/>}
       </div>
       <span className="separator"/>
+      {!focus && <IconButton label={separateTask || combined && showPanel && tab === 'task' ? '隐藏题目栏' : '显示题目栏'}
+        icon={ListChecks} active={separateTask || combined && showPanel && tab === 'task'} onClick={toggleQuestions}/>}
       <IconButton label={showPanel ? '隐藏页边栏' : '显示页边栏'} icon={PanelRight} active={showPanel} onClick={() => togglePanel(!showPanel)}/>
     </header>
     {idle !== null && !done && <div className="notice row" role="status">
@@ -583,11 +709,23 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
       <button onClick={cancelSelection}>取消</button>
       <button disabled={!reading.selection} onClick={() => reading.selection && attach(reading.selection)}>保存调整</button>
     </div>}
-    <div className="desk">
+    <div className={'desk' + (separateTask && !showPanel ? ' single-task' : '')}
+      onScrollCapture={e => {
+        const target = e.target as HTMLElement
+        if (!target.classList.contains('rail-scroll')) return
+        const saved = positions.current
+        if (target.classList.contains('task-scroll')) {
+          saved.question = problem?.id ?? ''
+          saved.task = target.scrollTop
+        } else saved[visibleTab] = target.scrollTop
+      }}>
       <div className="page">
         <div className="meter"><span style={{ width: percent + '%' }}/></div>
         <div className="reading-area" ref={area} tabIndex={0} role="region" aria-label="文章阅读区"
-          onScroll={() => { if (bubble) setBubble(undefined) }}>
+          onScroll={() => {
+            quick.current = null
+            if (bubble && !root.current?.querySelector('.quick-note')) setBubble(undefined)
+          }}>
           <article className="sheet">
             <header className={'headline' + (sample ? ' essay' : '')}>
               {sample && <Shore/>}
@@ -619,38 +757,15 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
         </div>
         {word && card && !locked && !inline && !bubble && !popup && <DefinitionCard key={word.id}
           card={card} mark={word} close={closeCard} ask={canAsk ? () => studyWord(word) : undefined}/>}
-        <footer className="status row">
-          {tray && reading.selection ? <SelectionTray selection={reading.selection} adding={adding} remove={dropPart}
-            cancel={cancelSelection} menu={el => {
-              const rect = el.getBoundingClientRect()
-              setBubble({ first: rect, last: rect, anchor: reading.selection!, explicit: true })
-            }}/> : <>
-          {done ? <button className="time" onClick={timer} title="查看阅读时长"><Clock3 size={13}/>{elapsed(seconds)}</button> :
-            <button className={'time' + (!running ? ' paused' : '')} onClick={running ? pause : begin} title={timerLabel} aria-label={timerLabel}>
-              {running ? <><Clock3 size={13}/><Pause size={13}/></> : <Play size={13}/>}
-              {!running && <span>{timerLabel}</span>}{(running || seconds > 0) && elapsed(seconds)}
-            </button>}
-          {reading.bookmark !== undefined && <button className="link small bookmark-link" onClick={bookmark}
-            aria-label="返回书签" title="返回书签"><Bookmark size={13}/>{paragraphAt(lines, reading.bookmark) + 1}</button>}
-          {lastVisit && <button className="link small back-position" onClick={() => {
-            taskActions.visit(lastVisit)
-            setLastVisit(undefined)
-          }}>上次浏览</button>}
-          <span className="meta-sep"/><span className="percent">{percent}%</span>
-          {done && <button className="link small" onClick={finish}>已完成 · 总结</button>}
-          {!showPanel && problem && <button className="link small" onClick={() => switchLayout('task')}>第 {problem.number} 题</button>}
-          {assistant.busy && !inline && !requestingReview && (!showPanel || tab !== 'coach') &&
-            <button className="link small" onClick={cancelAnswer}>回答中 · 停止</button>}
-          <span className="grow"/>
-          <span className="sync">{!dirty && <Check size={14}/>} {error ? '保存失败' : dirty ? '保存中…' : '已保存到本地'}</span>
-          <IconButton label="查看快捷键" icon={CircleHelp} onClick={showHelp}/>
-          {!showPanel && <button className="link small" onClick={() => focusTarget()}><Feather size={14}/>伴读</button>}
-          </>}
-        </footer>
       </div>
       {showPanel && narrow && <button className="scrim" aria-label="返回阅读" onClick={() => togglePanel(false)}/>}
-      {showPanel && <Rail {...{ doc, lines, active, tab, setTab, edit, connected, plan, focusTarget, exportFile }}
-        task={layout === 'task' ? taskActions : undefined} simpleKeys={controls.keys === 'simple'}
+      {separateTask && <aside className="rail task-rail independent" aria-label="题目栏">
+        <header className="row rail-head"><ListChecks size={17}/>题目<span className="grow"/>
+          <IconButton icon={X} label="收起题目栏" onClick={toggleQuestions}/></header>
+        <TaskPanel doc={doc} actions={taskActions} lines={lines}/>
+      </aside>}
+      {showPanel && <Rail {...{ doc, lines, active, setTab, edit, connected, plan, focusTarget, exportFile }}
+        tab={visibleTab} guide={guide} positions={positions.current} task={combined ? taskActions : undefined} keys={controls.keys}
         hide={() => togglePanel(false)} activate={selectItem}
         resolve={m => session.update(editMark(session.doc, m.id, { resolved: !m.resolved }), { undoable: true })}
         lookup={localLookup} review={m => session.update(editMark(session.doc, m.id, { review: !m.review }), { undoable: true })}
@@ -664,8 +779,37 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
         question={assistant.question} typeQuestion={assistant.typeQuestion} pendingQuestion={assistant.pendingQuestion}
         busy={assistant.busy} error={assistant.error}/>}
     </div>
+    {narrow && !showPanel && guide}
+    <footer className="status row">
+      {tray && reading.selection ? <SelectionTray selection={reading.selection} adding={adding} remove={dropPart}
+        cancel={cancelSelection} menu={el => {
+          const rect = el.getBoundingClientRect()
+          setBubble({ first: rect, last: rect, anchor: reading.selection!, explicit: true })
+        }}/> : <>
+      {done ? <button className="time" onClick={timer} title="查看阅读时长"><Clock3 size={13}/>{elapsed(seconds)}</button> :
+        <button className={'time' + (!running ? ' paused' : '')} onClick={running ? pause : begin} title={timerLabel} aria-label={timerLabel}>
+          {running ? <><Clock3 size={13}/><Pause size={13}/></> : <Play size={13}/>}
+          {!running && <span>{timerLabel}</span>}{(running || seconds > 0) && elapsed(seconds)}
+        </button>}
+      {reading.bookmark !== undefined && <button className="link small bookmark-link" onClick={bookmark}
+        aria-label="返回书签" title="返回书签"><Bookmark size={13}/>{paragraphAt(lines, reading.bookmark) + 1}</button>}
+      {lastVisit && <button className="link small back-position" onClick={() => {
+        taskActions.visit(lastVisit)
+        setLastVisit(undefined)
+      }}>上次浏览</button>}
+      <span className="meta-sep"/><span className="percent">{percent}%</span>
+      {done && <button className="link small" onClick={finish}>已完成 · 总结</button>}
+      {!focus && !showPanel && !separateTask && problem && <button className="link small" onClick={() => switchLayout('task')}>第 {problem.number} 题</button>}
+      {assistant.busy && !inline && !requestingReview && (!showPanel || tab !== 'coach') &&
+        <button className="link small" onClick={cancelAnswer}>回答中 · 停止</button>}
+      <span className="grow"/>
+      <span className="sync">{!dirty && <Check size={14}/>} {error ? '保存失败' : dirty ? '保存中…' : '已保存到本地'}</span>
+      <IconButton label="查看快捷键" icon={CircleHelp} onClick={showHelp}/>
+      {!showPanel && <button className="link small" onClick={() => focusTarget()}><Feather size={14}/>伴读</button>}
+      </>}
+    </footer>
     {bubble && !inline && (controls.menu !== 'hidden' || bubble.ids || bubble.explicit) &&
-      <SelectionMenu controls={controls} evidence={problem ? { number: problem.number, add: linkEvidence } : undefined} bubble={bubble} items={layers} mark={kind => commit(kind, bubble.anchor)} open={chooseItem}
+      <SelectionMenu current={bubbleMark} saveNote={saveQuickNote} controls={controls} evidence={problem ? { number: problem.number, add: linkEvidence } : undefined} bubble={bubble} items={layers} mark={kind => commit(kind, bubble.anchor)} open={chooseItem}
       append={() => { clear(); setAdding(true) }}
       attach={reattach && bubble.anchor ? () => attach(bubble.anchor!) : undefined}
       ask={canAsk ? askInline : undefined}/>}
@@ -675,6 +819,7 @@ export function Reader({ session, destination, prefs, changePrefs, openLibrary, 
     {popup === 'auto' && <AutoDialog close={close} start={automatic.start}/>}
     {popup === 'timer' && <TimeDialog {...{ doc, seconds, correct, close }}/>}
     {popup === 'finish' && <Finish {...{ doc, seconds, connected, close, complete }} cancel={cancelAnswer}
+      analyzing={!!wordTurn && assistant.busy && assistant.pendingQuestion === vocabularyQuestion} analyze={analyze}
       reviewing={requestingReview && assistant.busy} busy={assistant.busy} error={error || assistant.error}
       resume={() => { try { restart(); clear(); setLastVisit(undefined); close() } catch (e) { toast(errorText(e)) } }} change={self => session.update({ ...session.doc,
         completion: { ...session.doc.completion, self } }, { delay: 250 })}/>}

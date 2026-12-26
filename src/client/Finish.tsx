@@ -1,9 +1,11 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
-import { BookCheck, Check, ChevronLeft, Feather, History, Square } from 'lucide-react'
+import { BookOpen, BookCheck, Check, ChevronLeft, Feather, History, Square } from 'lucide-react'
 import { modeLabels, reviewKinds, reviewLabels, type ReadingFile, type ReviewKind } from '../core/model.ts'
 import { examLocked } from '../core/questions.ts'
 import { readingStatus } from '../core/reading.ts'
+import { vocabularyKind } from '../core/marks.ts'
+import { WordStudy } from './WordStudy.tsx'
 import { Dialog, elapsed } from './ui.tsx'
 
 interface Props {
@@ -12,6 +14,8 @@ interface Props {
   connected: boolean
   busy: boolean
   reviewing: boolean
+  analyzing: boolean
+  analyze(ids: string[]): void
   error: string
   close(): void
   complete(kind?: ReviewKind): Promise<void>
@@ -28,7 +32,7 @@ function date(value: string) { return new Date(value).toLocaleString('zh-CN', { 
 
 // A short first line can label a paragraph. Keep the answer as escaped text,
 // including any markup or link that came from an imported review.
-function ReviewText({ message }: { message: string }) {
+export function ReviewText({ message }: { message: string }) {
   return <div className="review-text" tabIndex={0} aria-label="总结内容">
     {message.split(/\r?\n(?:[ \t]*\r?\n)+/u).map((block, index) => {
       const lines = block.split(/\r?\n/u)
@@ -38,10 +42,12 @@ function ReviewText({ message }: { message: string }) {
   </div>
 }
 
-export function Finish({ doc, seconds, connected, busy, reviewing, error, close, complete, cancel, resume, change }: Props) {
+export function Finish({ doc, seconds, connected, busy, reviewing, analyzing, analyze, error, close, complete, cancel, resume, change }: Props) {
   const { reviews, task, completion, reading } = doc
   const locked = examLocked(task)
   const enabled = connected && !locked && reading.assistance === 'passive'
+  const [study, setStudy] = useState(analyzing)
+  const hasWords = !locked && doc.annotations.some(m => !m.anchor.orphaned && vocabularyKind(m))
   const [kind, setKind] = useState<ReviewKind>('quick')
   const [open, setOpen] = useState(!!reviews.length && !!completion.finishedAt && !reviewing)
   const [saving, setSaving] = useState(false)
@@ -69,6 +75,10 @@ export function Finish({ doc, seconds, connected, busy, reviewing, error, close,
           {task && ' · 已答 ' + task.questions.filter(q => q.answer).length + '/' + task.questions.length}
           {!locked && ' · ' + doc.feedback.length + ' 条伴读批注'}</p>
       </section>
+      {hasWords && study ? <WordStudy doc={doc} busy={busy} pending={analyzing} error={error}
+        cancel={cancel} request={enabled ? analyze : undefined} back={() => setStudy(false)}/> : <>
+      {hasWords && !reviewing && <button className="link study-start" aria-label="集中查词" onClick={() => setStudy(true)}>
+        <BookOpen size={16}/>集中查词<span className="meta">先看本地结果</span></button>}
       {history ? <>
         <div className="row review-select">
           <span className="row"><Feather size={16}/>已保存的总结</span><span className="grow"/>
@@ -97,7 +107,7 @@ export function Finish({ doc, seconds, connected, busy, reviewing, error, close,
           <textarea value={completion.self} aria-label="我的总结" maxLength={4000} rows={kind === 'check' ? 5 : 3}
             placeholder="我认为这篇文章主要讲了…　我的依据是…" onChange={e => change(e.target.value)}/>
         </label>
-        {enabled ? <p className="subtle">仅点击「请 AI 总结」会使用 DSH 模型，读取本篇材料并产生用量。直接完成会停止计时，保留文章和会话。</p> :
+        {enabled ? <p className="subtle">点击「请 AI 总结」会使用 DSH 模型，读取本篇材料并产生用量。直接完成会停止计时，保留文章和会话。</p> :
           <p className="subtle">{locked ? '严格考试交卷前暂停 AI 总结。完成阅读不会自动交卷。' :
             connected ? '当前为静默模式，个人总结会保存在本地。' : '离线版支持本地总结。用 JSON 在 DSH 插件中继续，可按需请 AI 复盘。'}</p>}
         {reviewing && <div className="row review-wait" role="status">
@@ -113,6 +123,7 @@ export function Finish({ doc, seconds, connected, busy, reviewing, error, close,
           {enabled && !reviewing && <button className="primary" disabled={saving || busy || (kind === 'check' && !completion.self.trim())}
             onClick={() => void finish(kind)}><Feather size={15}/>请 AI 总结</button>}
         </footer>
+      </>}
       </>}
     </div>
   </Dialog>

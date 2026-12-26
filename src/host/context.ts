@@ -1,3 +1,4 @@
+import { hasKind, kindsOf } from '../core/marks.ts'
 import { z } from 'zod'
 import { decisions, labels, modeLabels, recent, type Feedback, type Mark, type ReadingFile, type Task } from '../core/model.ts'
 import { currentQuestion } from '../core/questions.ts'
@@ -18,7 +19,7 @@ function linked(anchor: Anchor) {
   return { fragments: anchor.fragments.map(p => ({ start: p.start, end: p.end, quote: sliceText(p.quote, 250) })) }
 }
 const brief = (m: Mark) => ({
-  id: m.id, type: m.type, label: labels[m.type], quote: sliceText(m.anchor.quote, 1600),
+  id: m.id, type: m.retained ? null : m.type, label: kindsOf(m).map(k => labels[k]).join("、") || "仅保留笔记", tags: kindsOf(m), guess: m.guess, choice: m.choice, quote: sliceText(m.anchor.quote, 1600),
   start: m.anchor.start, end: m.anchor.end, orphaned: Boolean(m.anchor.orphaned),
   interpretation: sliceText(m.interpretation), note: sliceText(m.note), resolved: m.resolved,
   ...linked(m.anchor),
@@ -150,7 +151,7 @@ export function readingContext(doc: ReadingFile, options: z.infer<typeof readSch
   const related = annotations.filter(m => !m.anchor.orphaned && range && intersects(m.anchor, range))
   const focusedMark = annotations.find(m => m.id === focus?.annotationId)
   const last = recent(doc)
-  const sentence = annotations.findLast(m => m.type === 'sentence' && !m.anchor.orphaned)
+  const sentence = annotations.findLast(m => hasKind(m, 'sentence') && !m.anchor.orphaned)
   return {
     ...base, paragraph: paragraph + 1, paragraphCount: lines.length,
     focus: range ? { start: range.start, end, quote: sliceText(range.quote, 3000), annotationId: focus?.annotationId,

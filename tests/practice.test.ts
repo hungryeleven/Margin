@@ -87,7 +87,7 @@ test('task switching records a start and previous place, without changing the re
   assert.equal(lost.reviews.length, 0)
   assert.equal(doc.reviews.length, 1)
 })
-test('v3 refuses invalid references, choices, positions, ranges and review IDs', () => {
+test('v4 refuses invalid references, choices, positions, ranges and review IDs', () => {
   for (const corrupt of [
     (d: ReadingFile) => { d.task!.currentId = uid() },
     (d: ReadingFile) => { d.task!.questions[0].number = 48 },
@@ -111,7 +111,7 @@ test('real v2 JSON and disk record keep bindings locally, never in exported file
   const id = raw.article.id
   const stored = { file: raw, sessionId: 'original-private-link', revision: 7, archived: false, feedbackVersion: 9 }
   const next = validateRecord(id, stored)
-  assert.equal(next.file.version, 3)
+  assert.equal(next.file.version, 4)
   assert.equal(stored.file.version, 2)
   assert.deepEqual(next.file.feedback, raw.feedback)
   assert.deepEqual(next.file.annotations, raw.annotations)
@@ -123,7 +123,7 @@ test('real v2 JSON and disk record keep bindings locally, never in exported file
   await shelf.save(id, 7, editable(read.file))
   const updated = (await storage.read(id))!.record
   assert.equal(updated.sessionId, stored.sessionId)
-  assert.equal(updated.file.version, 3)
+  assert.equal(updated.file.version, 4)
   assert.equal(updated.feedbackVersion, 9)
   await shelf.save(id, 8, editable(read.file))
   assert.deepEqual(JSON.parse(await shelf.previous(id)), raw)

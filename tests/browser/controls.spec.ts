@@ -21,6 +21,10 @@ async function layout(page: Page, name: string) {
 }
 
 test.beforeEach(async ({ page }) => {
+  // Exercise an existing six-key profile, including upgrades with no saved keys preference.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('margin.v1.active.local')) localStorage.setItem('margin.v1.active.local', 'earlier-profile')
+  })
   await page.goto(url)
   await expect(title(page)).toHaveText('What the Tide Leaves Behind')
   await page.evaluate(() => document.fonts.ready)

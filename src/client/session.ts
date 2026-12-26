@@ -137,7 +137,7 @@ export class ReadingSession {
     return book
   }
 
-  async ask(target: Target, question: string, signal: AbortSignal, options: Pick<Ask, 'inline' | 'turnId' | 'review' | 'automatic'> = {}) {
+  async ask(target: Target, question: string, signal: AbortSignal, options: Pick<Ask, 'inline' | 'turnId' | 'review' | 'automatic' | 'vocabularyIds'> = {}) {
     const questionId = this.doc.task?.currentId ?? null
     this.captureTime?.()
     await this.flush()

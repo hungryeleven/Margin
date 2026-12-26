@@ -29,10 +29,11 @@ export async function apply(ctx) {
     // Stop here. Never dispatch a fixture prompt to an upstream model.
     const messages = options.messages
     const workspaces = ctx.workspaceRegistry.list().filter(w => w.title === 'Margin')
-    const legacy = process.env.MARGIN_TEST_LEGACY === '1'
-    assert.equal(workspaces.length, legacy ? 0 : 1)
+    const legacy = process.env.MARGIN_TEST_LEGACY
+    const ungrouped = legacy === '0.1.0'
+    assert.equal(workspaces.length, ungrouped ? 0 : 1)
     const members = workspaces[0]?.sessionIds ?? []
-    if (!legacy) assert.ok(members.length > 0)
+    if (!ungrouped) assert.ok(members.length > 0)
     let count = 0
     for (const sid of members) {
       const view = await ctx.sessionQuery.observeSession(sid)
@@ -91,6 +92,16 @@ export async function apply(ctx) {
         '检查我的总结': '示例 · “亲手”抓到了 Sam 的变化。末段还保留了原来的数字，试着在你的总结里同时写出两种收获。',
       }
       yield* call('margin_note', { decision: 'reply', message: examples[data.review] })
+      return
+    }
+    if (data.newWords && question.includes('篇末集中查词')) {
+      assert.deepEqual(data.newWords.map(item => item.word), ['Saturday'])
+      assert.ok(!question.includes('Saturday'))
+      assert.equal(data.practice.submitted,true)
+      assert.equal(data.practice.current.number,47)
+      assert.equal(data.focus.quote,'Saturday')
+      console.log('[margin-test] checked vocabulary scope')
+      yield* call('margin_note', { decision:'skip', message:'示例 · Saturday 表示星期六，是交代背景的时间信息。' })
       return
     }
     if (data.newWords) {

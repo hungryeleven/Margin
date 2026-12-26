@@ -11,7 +11,7 @@ if errorlevel 1 goto missing
 set "DSH_BIN=dsh"
 :available
 if not exist "%PKG%" goto archive
-echo Margin 0.2.0 - DeepSeek Harness ^(%PROFILE%^)
+echo Margin 0.3.0 - DeepSeek Harness ^(%PROFILE%^)
 echo Upgrading? Back up your reading library and keep your previous installer first.
 echo First open DSH once, then fully quit it via Application - Exit.
 echo Press any key to install Margin, or close this window to cancel.

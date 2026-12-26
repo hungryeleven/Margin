@@ -5,13 +5,14 @@ import { kinds, labels, modes, modeLabels, type Kind, type Mark, type Reading } 
 import type { Anchor } from '../core/text.ts'
 import { defaults, Dialog, Dot, IconButton, useOutside, type Preferences } from './ui.tsx'
 import { errorText as errorFallback, preference, remember } from './session.ts'
+import { ExamOptions, enabledLists, saveLists } from './ExamLists.tsx'
 import { autoSidebar } from './sidebar.ts'
 
-export type Controls = { menu: 'full' | 'simple' | 'hidden'; keys: 'classic' | 'simple'; local: boolean }
+export type Controls = { menu: 'full' | 'simple' | 'hidden'; keys: 'classic' | 'simple' | 'intuitive'; local: 'local' | 'later' | 'off' }
 export function loadControls(): Controls {
-  const menu = preference('menu')
+  const menu = preference('menu'), keys = preference('keys'), local = preference('localLookup')
   return { menu: menu === 'hidden' || menu === 'simple' ? menu : 'full',
-    keys: preference('keys') === 'simple' ? 'simple' : 'classic', local: preference('localLookup') !== 'off' }
+    keys: keys === 'simple' || keys === 'classic' ? keys : 'intuitive', local: local === 'off' || local === 'later' ? local : 'local' }
 }
 const layouts = {
   standard: ['标准阅读', BookOpen, '正文与标注、伴读'],
@@ -88,6 +89,7 @@ export function Plan({ reading, save, close, unlink, controls }: {
   const [menu, setMenu] = useState(controls.menu)
   const [keys, setKeys] = useState(controls.keys)
   const [local, setLocal] = useState(controls.local)
+  const [lists, setLists] = useState(enabledLists)
   const [info, setInfo] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -97,7 +99,8 @@ export function Plan({ reading, save, close, unlink, controls }: {
       if (busy) return
       if (unlink) remember('autoSidebar', fold ? 'on' : 'off')
       remember('menu', menu); remember('keys', keys)
-      remember('localLookup', local ? 'on' : 'off')
+      remember('localLookup', local === 'local' ? 'on' : local)
+      saveLists(lists)
       save({ mode, goal, assistance }, { menu, keys, local })
     }}>
       <div className="choice">{modes.map(k => <button key={k} type="button" aria-pressed={k === mode}
@@ -110,16 +113,20 @@ export function Plan({ reading, save, close, unlink, controls }: {
           <option value="full">完整</option><option value="simple">精简</option><option value="hidden">隐藏</option>
         </select></label>
         <label>快捷键方案<select aria-label="快捷键方案" value={keys} onChange={e => setKeys(e.target.value as Controls['keys'])}>
-          <option value="classic">原有 · 1–6 六类标注</option><option value="simple">精简 · 1 不懂，2 重点</option>
+          <option value="intuitive">直觉标注 · 1 不懂，2 重点，3 存疑</option>
+          <option value="classic">分类标注 · 1–6 六类标注</option><option value="simple">旧精简 · 1 不懂，2 重点</option>
         </select></label>
       </div>
-      <p className="subtle">这两项适用于所有文章。{keys === 'simple' && '「不懂」自动判断生词、搭配或难句，可在标注中修改。'}
+      <p className="subtle">这两项适用于所有文章。{keys !== 'classic' && '「不懂」自动判断生词、搭配或难句，可在标注中修改。'}
         {unlink && '选中后按 Q 原位提问。'}按 ? 查看当前键位。</p>
-      <label>标记生词或搭配后<select aria-label="本地词典" value={local ? 'local' : 'off'}
-        onChange={e => setLocal(e.target.value === 'local')}>
-        <option value="off">仅记录</option><option value="local">自动查词 · 本地简释</option>
+      <label>标记生词或搭配后<select aria-label="本地词典" value={local}
+        onChange={e => setLocal(e.target.value as Controls['local'])}>
+        <option value="off">仅记录</option><option value="local">本地查词 · 立即显示</option>
+        <option value="later">本地查词 · 稍后查看</option>
       </select></label>
-      <p className="subtle">两种方式都会收录到生词本。词典只在本地查询，未命中不外发。严格考试交卷前只记录。</p>
+      <p className="subtle">都会收录到词汇本。稍后查看不弹简释，点书本图标或到篇末集中看。严格考试交卷前只记录。</p>
+      <ExamOptions value={lists} change={setLists}/>
+      <p className="subtle">词表按英文词条匹配，仅供参考。词典提供释义，未命中不会自动联网。</p>
       {unlink ? <>
         <label className="row checkline"><input type="checkbox" checked={fold} onChange={e => setFold(e.target.checked)}/>
           进入 Margin 时收起 DSH 左侧栏（下次进入生效）</label>
@@ -129,7 +136,7 @@ export function Plan({ reading, save, close, unlink, controls }: {
             <option value="silent">静默 · 只记录，不调用伴读</option>
           </select>
         </label>
-        <p className="subtle">提问和总结使用 DSH 模型及额度。要让新标生词触发限次建议，请另从「更多操作 → 智能伴读」开启。静默会关闭智能伴读和本篇工具。</p>
+        <p className="subtle">提问和总结使用 DSH 模型及额度。要让新标生词触发限次建议，请从顶栏「智能伴读」另行开启。静默会关闭智能伴读和本篇工具。</p>
         {confirm ? <>
           <p className="subtle">将停止本篇智能伴读并断开原会话。旧会话和批注都保留，下次提问将从新会话开始。此操作立即生效。</p>
           <div className="row">
@@ -165,8 +172,9 @@ export function EditDialog({ mark, anchor, save, close, remove, adjust }: {
   const commit = () => save(changes)
   return <Dialog title={mark ? '编辑标注' : '添加备注'} close={close}>
     <form className="stack" onSubmit={e => { e.preventDefault(); commit() }}
-      onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); commit() } }}>
+      onKeyDown={e => { if (!e.nativeEvent.isComposing && e.keyCode !== 229 && (e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); commit() } }}>
       <blockquote lang="en" className={'quote ' + type}>{anchor.quote}</blockquote>
+      {mark?.guess && <p className="subtle">系统判断为{labels[mark.guess]}。在下方修改主标签，其他标签和笔记会保留。</p>}
       <div className="choice kind-choice">
         {kinds.map(k => <button key={k} type="button" aria-pressed={type === k} onClick={() => setType(k)}><Dot kind={k}/>{labels[k]}</button>)}
       </div>
@@ -195,7 +203,8 @@ export function Help({ close, controls, connected }: { close(): void; controls: 
     <div className="shortcuts">
       {controls.keys === 'classic' ? kinds.map((k, i) => <div className="row" key={k}><Dot kind={k}/>{labels[k]}<span className="grow"/><kbd>{i + 1}</kbd></div>) :
         <><div className="row"><Dot kind="word"/>不懂 · 自动判断<span className="grow"/><kbd>1</kbd></div>
-          <div className="row"><Dot kind="key"/>重点<span className="grow"/><kbd>2</kbd></div></>}
+          <div className="row"><Dot kind="key"/>重点<span className="grow"/><kbd>2</kbd></div>
+          {controls.keys === 'intuitive' && <div className="row"><Dot kind="doubt"/>存疑<span className="grow"/><kbd>3</kbd></div>}</>}
       {connected && <div className="row">原位提问<span className="grow"/><kbd>Q</kbd></div>}
       <div className="row">关联当前题证据<span className="grow"/><kbd>E</kbd></div>
       {[['追加片段', 'Ctrl + 拖选 / 双击'], ['临时精确选择', 'Alt + 拖选'],
@@ -203,6 +212,6 @@ export function Help({ close, controls, connected }: { close(): void; controls: 
         ['保存备注', 'Ctrl Enter'], ['取消选区或关闭菜单', 'Esc'], ['快捷键', '?']].map(([desc, key]) =>
         <div className="row" key={key}>{desc}<span className="grow"/><kbd>{key}</kbd></div>)}
     </div>
-    <p className="subtle">选中文字后按数字标注。按住 Ctrl 追加不相邻的片段，在底栏点片段可移除。点击重叠区域可分别编辑每条标注。</p>
+    <p className="subtle">重按同一标签即可取消，不同标签可以叠加。按住 Ctrl 追加不相邻的片段，在底栏点片段可移除。点击重叠区域可分别编辑每条标注。</p>
   </Dialog>
 }

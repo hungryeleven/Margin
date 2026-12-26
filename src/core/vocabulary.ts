@@ -1,3 +1,4 @@
+import { keyOf, vocabularyKind } from './marks.ts'
 import { type Dictionary, baseDictionary, headword, normalizeWord } from './dictionary.ts'
 import { type Mark, type ReadingFile, type Source } from './model.ts'
 import { examLocked } from './questions.ts'
@@ -20,7 +21,7 @@ export type VocabFilter = {
 }
 
 export function labelFor(mark: Mark, dictionary = baseDictionary) {
-  return normalizeWord(mark.vocabulary?.lemma || (mark.type === 'phrase'
+  return normalizeWord(mark.vocabulary?.lemma || (vocabularyKind(mark) === 'phrase'
     ? mark.anchor.quote : headword(mark.anchor.quote, dictionary)))
 }
 
@@ -28,12 +29,20 @@ export function labelFor(mark: Mark, dictionary = baseDictionary) {
 // copy retains the original mark IDs. An edit can change grouping or sense
 // without creating another encounter.
 export function occurrences(file: ReadingFile, dictionary: Dictionary = baseDictionary): Occurrence[] {
-  if (examLocked(file.task) || !file.annotations.some(m => m.type === 'word' || m.type === 'phrase')) return []
+  if (examLocked(file.task) || !file.annotations.some(vocabularyKind)) return []
   const { article } = file
   const sentences = new Intl.Segmenter('en', { granularity: 'sentence' }).segment(article.text)
   const list: Occurrence[] = []
+  const encountered = new Set<string>()
   for (const mark of file.annotations) {
-    if (mark.type !== 'word' && mark.type !== 'phrase') continue
+    const type = vocabularyKind(mark)
+    if (!type) continue
+    // Conflicting historical senses remain individually accessible. Identical
+    // duplicate encounters must not inflate the wordbook.
+    const id = JSON.stringify([keyOf(mark.anchor), type, labelFor(mark, dictionary), mark.vocabulary?.gloss,
+      mark.interpretation, mark.review, mark.anchor.orphaned && mark.id])
+    if (encountered.has(id)) continue
+    encountered.add(id)
     const { anchor } = mark
     const context = new Map<number, string>()
     if (!anchor.orphaned) {
@@ -50,7 +59,7 @@ export function occurrences(file: ReadingFile, dictionary: Dictionary = baseDict
     }
     list.push({
       articleId: article.id, ...(article.copyOf ? { copyOf: article.copyOf } : {}), title: article.title, source: file.source ?? emptySource,
-      markId: mark.id, createdAt: mark.createdAt, updatedAt: mark.updatedAt, type: mark.type,
+      markId: mark.id, createdAt: mark.createdAt, updatedAt: mark.updatedAt, type,
       form: anchor.quote, lemma: labelFor(mark, dictionary), start: anchor.start, end: anchor.end,
       ...(anchor.fragments ? { fragments: anchor.fragments.map(({ start, end, quote }) => ({ start, end, quote })) } : {}),
       sentence: [...context.values()].join(' … '), orphaned: !!anchor.orphaned,

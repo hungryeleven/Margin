@@ -85,7 +85,7 @@ export function useAutomatic(session: ReadingSession, assistant: ReturnType<type
     if (document.hidden || Date.now() >= g.expires) { stop(); return }
     const { assistant } = latest.current
     // A foreground question or an editor always has priority.
-    if (assistant.busy || !document.hasFocus() || document.querySelector('.mg-root dialog[open],.mg-root .inline-card,.mg-root textarea:focus')) {
+    if (assistant.busy || !document.hasFocus() || document.querySelector('.mg-root .shelf-page,.mg-root dialog[open],.mg-root .inline-card,.mg-root textarea:focus')) {
       schedule(g)
       return
     }
@@ -134,6 +134,7 @@ export function AutoDialog({ close, start }: { close(): void; start(rounds: numb
   const [error, setError] = useState('')
   return <Dialog title="本篇智能伴读" close={() => { if (!busy) close() }}>
     <div className="stack auto-dialog">
+      <p>只想问一次，选中原文按 Q。想读完再看，可在「完成阅读」里集中查词。</p>
       <p>开启后，每次标完生词等 5 秒。连续标记会合并，每轮最多 6 个新词，同一原形在本次开启期间只建议一次。</p>
       <p>将使用 DSH 当前模型和额度。模型可按需读取本篇原文、阅读目标、当前题目、作答、标注、理解与已有问答。每轮可能使用多次推理和工具调用。</p>
       <label>本次最多发送

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { changeLabel, contentKind, hasStudyData, kindsOf, labeled, marksAt, reconcileLegacy, type LabelAction } from './marks.ts'
 import { joinAnchors, matches, maxFragments, paragraphs, partsOf, reanchor, validShape, type Anchor } from './text.ts'
 import { checkQuestions, choices, currentQuestion, maxEvidence, maxQuestions } from './questions.ts'
 
@@ -32,9 +33,12 @@ export const anchorSchema = spanSchema.extend({
   fragments: z.array(spanSchema).min(2).max(maxFragments).optional(),
   orphaned: z.literal(true).optional(),
 })
+const content = z.enum(['word', 'phrase', 'sentence'])
 export const markSchema = z.strictObject({
   id: idSchema, type: z.enum(kinds), anchor: anchorSchema,
   note: z.string().max(4000), interpretation: z.string().max(4000),
+  also: z.array(z.enum(kinds)).min(1).max(kinds.length - 1).optional(),
+  guess: content.optional(), choice: content.optional(), retained: z.literal(true).optional(),
   review: z.boolean().optional(),
   vocabulary: z.strictObject({
     lemma: z.string().max(120), gloss: z.string().max(600), lookedUpAt: stamp.optional(),
@@ -43,7 +47,7 @@ export const markSchema = z.strictObject({
 })
 export const feedbackSchema = z.strictObject({
   id: idSchema, anchor: anchorSchema, annotationId: idSchema.nullable(),
-  turnId: idSchema.optional(),
+  turnId: idSchema.optional(), wordIds: z.array(idSchema).min(1).max(6).optional(),
   parentId: idSchema.nullable(), kind: z.enum(['hint', 'comment', 'highlight']),
   decision: z.enum(decisions), question: z.string().max(2000), message: z.string().max(8000).regex(/\S/u),
   source: z.enum(['tool', 'assistant']), createdAt: stamp,
@@ -97,7 +101,7 @@ export const readerSchema = legacyReader.extend({
   completion: z.strictObject({ finishedAt: stamp.nullable(), self: selfSummary, previous: z.array(earlierReading).max(500).optional() }),
 })
 export const fileSchema = readerSchema.extend({
-  format: z.literal('margin'), version: z.literal(3),
+  format: z.literal('margin'), version: z.literal(4),
   article: z.strictObject({
     id: idSchema, title: z.string().min(1).max(180).regex(/\S/u), text: z.string().max(maxChars).regex(/\S/u),
     createdAt: stamp, revisionOf: idSchema.nullable(), copyOf: idSchema.optional(),
@@ -125,8 +129,10 @@ export function parseFile(input: unknown): ReadingFile {
   const legacy = original?.version === 1 || original?.version === 2
   if (legacy) {
     if ('task' in original || 'reviews' in original || 'completion' in original || 'source' in original) throw Error('备份字段与版本不符。')
-    input = { ...original, version: 3, task: null, completion: { finishedAt: null, self: '' }, reviews: [] }
-  } else if (original && original.version !== 3) {
+    input = { ...original, version: 4, task: null, completion: { finishedAt: null, self: '' }, reviews: [] }
+  } else if (original?.version === 3) {
+    input = { ...original, version: 4 }
+  } else if (original && original.version !== 4) {
     throw Error('无法读取此版本的 Margin 备份，请检查版本或升级后再试。')
   }
   const result = fileSchema.safeParse(input)
@@ -157,11 +163,18 @@ export function parseFile(input: unknown): ReadingFile {
       throw Error('引文与原文不一致，已停止导入。请在旧版中用「修订原文」生成新版。')
     }
   }
-  for (const m of doc.annotations) { unique(m.id); checkAnchor(m.anchor) }
+  for (const m of doc.annotations) {
+    unique(m.id); checkAnchor(m.anchor)
+    if (original?.version !== 4 && (m.also || m.retained || m.guess || m.choice)) throw Error('组合标注与版本不符。')
+    const tags = kindsOf(m)
+    if (tags.length !== new Set(tags).size || (m.retained && m.also)) throw Error('组合标注的标签重复或无效。')
+  }
   if (lastAnnotationId && !ids.has(lastAnnotationId)) throw Error('最近标注不存在。')
   const replies = new Set<string>()
   for (const note of doc.feedback) {
     unique(note.id)
+    if (note.wordIds && (original?.version !== 4 || new Set(note.wordIds).size !== note.wordIds.length))
+      throw Error('批注的词条关联无效。')
     checkAnchor(note.anchor)
     if (note.parentId && !replies.has(note.parentId)) throw Error('批注的追问关系无效。')
     replies.add(note.id)
@@ -190,6 +203,7 @@ export function parseFile(input: unknown): ReadingFile {
   if (new TextEncoder().encode(JSON.stringify(doc)).length > maxBytes + copyBytes) {
     throw Error('本篇数据超过 9 MiB。请撤销过大的改动或缩短内容后重试。超限的应急导出不能直接导入。')
   }
+  if (original?.version !== 4) reconcileLegacy(doc)
   return doc
 }
 
@@ -205,7 +219,7 @@ export function createFile(title: string, text: string, mode: Reading['mode'] = 
   if (text.length > maxChars) throw Error('正文过长，请按每篇 50 万字符以内分篇阅读。')
   const date = now()
   return parseFile({
-    format: 'margin', version: 3, task: null, completion: { finishedAt: null, self: '' }, reviews: [],
+    format: 'margin', version: 4, task: null, completion: { finishedAt: null, self: '' }, reviews: [],
     article: { id: uid(), title: title.trim() || text.trim().split(/[\r\n]/)[0].slice(0, 64), text, revisionOf: null, createdAt: date },
     updatedAt: date,
     reading: { position: 0, progress: 0, furthest: 0, seconds: 0, mode, goal: goal.trim(),
@@ -240,12 +254,45 @@ export function annotate(doc: ReadingFile, anchor: Anchor, type: Kind, note = ''
   return record(doc, 'annotate', item.id, [...doc.annotations, item], item.id)
 }
 
+// All reader label actions go through this identity check. Imports and sample
+// fixtures can still represent separate conflicting records at one location.
+export function toggleMark(doc: ReadingFile, anchor: Anchor, action: LabelAction, targetId?: string): ReadingFile {
+  if (!matches(doc.article.text, anchor)) throw Error('请重新选择原文。')
+  const group = marksAt(doc.annotations, anchor)
+  if (group.length > 1 && !targetId) throw Error('这里有多条旧记录，请先选择要修改的一条。')
+  const old = targetId ? group.find(m => m.id === targetId) : group[0]
+  if (targetId && !old) throw Error('标注已变动，请重新选择。')
+  if (!old && action === 'clear') return doc
+  if (!old && doc.annotations.length >= maxMarks) throw Error('单篇最多支持 3000 条标注。')
+  const at = now()
+  const item = changeLabel(old ?? { id: uid(), anchor, type: 'note', retained: true, resolved: false,
+    note: '', interpretation: '', updatedAt: at, createdAt: at }, action)
+  item.updatedAt = at
+  if (item.retained && !hasStudyData(doc, item)) {
+    const next = removeMark(doc, item.id)
+    next.reading.selection = null
+    return next
+  }
+  const list = old ? doc.annotations.map(m => m.id === old.id ? item : m) : [...doc.annotations, item]
+  return record(doc, 'annotate', item.id, list, item.id)
+}
+
 export function editMark(doc: ReadingFile, id: string, patch: Partial<Pick<Mark, 'type' | 'note' | 'interpretation' | 'resolved' | 'anchor' | 'vocabulary' | 'review'>>) {
   if (patch.anchor && !matches(doc.article.text, patch.anchor)) throw Error('新位置与原文不符。')
   const updatedAt = now()
   const changed = patch.resolved !== undefined && doc.annotations.find(m => m.id === id)?.resolved !== patch.resolved
   const action = patch.anchor ? 'reattach' : !changed ? 'edit' : patch.resolved ? 'resolve' : 'reopen'
-  const items = doc.annotations.map(m => m.id === id ? { ...m, ...patch, updatedAt } : m)
+  const items = doc.annotations.map(m => {
+    if (m.id !== id) return m
+    if (patch.anchor && !m.anchor.orphaned && marksAt(doc.annotations, patch.anchor).some(other => other.id !== id))
+      throw Error('目标位置已有标注，请在原处调整标签。')
+    let result = { ...m, ...patch, updatedAt }
+    if (patch.type && patch.type !== m.type) {
+      result = labeled(result, [patch.type, ...(m.also ?? [])])
+      if (contentKind(patch.type)) result.choice = patch.type
+    }
+    return result
+  })
   return record(doc, action, id, items, doc.reading.lastAnnotationId)
 }
 

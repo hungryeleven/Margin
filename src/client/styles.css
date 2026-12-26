@@ -201,6 +201,7 @@
   .phrase { --mark: var(--phrase); --edge: var(--phrase-ink) }
   .doubt { --mark: var(--doubt); --edge: var(--doubt-ink) }
   .note { --mark: var(--note); --edge: var(--note-ink) }
+  .line-word { --stripe: var(--word-ink) }
   .line-sentence { --stripe: var(--sentence-ink) }
   .line-phrase { --stripe: var(--phrase-ink) }
   .line-doubt { --stripe: var(--doubt-ink) }

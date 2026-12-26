@@ -2,6 +2,7 @@ import * as React from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, BookOpen, BookmarkPlus, ChevronDown, CircleCheck, CornerDownRight, Feather, Highlighter, LocateFixed,
   Pencil, Send, SlidersHorizontal, Square, X } from 'lucide-react'
+import { hasKind, keyOf, kindsOf, vocabularyKind } from '../core/marks.ts'
 import { decisionLabels, kinds, labels, type Feedback, type Kind, type Mark, type ReadingFile } from '../core/model.ts'
 import { paragraphAt, type Paragraph } from '../core/text.ts'
 import type { Target } from '../core/port.ts'
@@ -13,8 +14,10 @@ import { PinnedTask, TaskPanel, type TaskActions } from './TaskPanel.tsx'
 
 export type Tab = 'notes' | 'coach' | 'task'
 interface RailProps {
+  guide?: React.ReactNode
   task?: TaskActions
-  simpleKeys: boolean
+  positions: { active: string }
+  keys: 'intuitive' | 'simple' | 'classic'
   doc: ReadingFile
   lines: Paragraph[]
   tab: Tab
@@ -49,22 +52,34 @@ function lineLabel(lines: Paragraph[], m: Mark | Feedback) {
 const ordered = (a: Mark, b: Mark) => Number(!a.anchor.orphaned) - Number(!b.anchor.orphaned) ||
   a.anchor.start - b.anchor.start || b.anchor.end - a.anchor.end
 
-function Notes({ doc, lines, activate, edit, active, resolve, review, lookup, focusTarget, connected, reattach, simpleKeys }: RailProps) {
+function Notes({ guide, doc, lines, activate, edit, active, resolve, review, lookup, focusTarget, connected, reattach, keys, plan }: RailProps) {
   const [filter, setFilter] = useState<Kind | 'all'>('all')
   const [stage, setStage] = useState('all')
   const [expanded, setExpanded] = useState(false)
-  const matches = useMemo(() => doc.annotations.filter(m => (filter === 'all' || m.type === filter) &&
+  const matches = useMemo(() => doc.annotations.filter(m => (filter === 'all' || hasKind(m, filter)) &&
     (stage === 'all' || (stage === 'review' ? m.review : stage === 'missing' ? m.anchor.orphaned : m.resolved === (stage === 'done')))).sort(ordered),
     [doc.annotations, filter, stage])
   const sample = doc.article.text === sampleText && doc.recentActions.length === 4 && doc.annotations.length === 3
+  const conflicts = useMemo(() => {
+    const seen = new Set<string>(), repeated = new Set<string>()
+    for (const mark of doc.annotations) {
+      if (mark.anchor.orphaned) continue
+      const key = keyOf(mark.anchor)
+      if (seen.has(key)) repeated.add(key)
+      seen.add(key)
+    }
+    return repeated
+  }, [doc.annotations])
   const counts = doc.annotations.length
   if (!counts) return <div className="note-empty">
     <Highlighter size={23}/><h3>从一个词开始</h3>
-    <p>在正文中划选文字，用悬浮菜单或数字键留下标记。</p>
-    <div className="key-guide">{simpleKeys ? <><span><Dot kind="word"/>不懂<kbd>1</kbd></span>
-      <span><Dot kind="key"/>重点<kbd>2</kbd></span></> :
+    <p>双击选词，拖选句子。按数字留下标记，再按一次即可取消。</p>
+    <div className="key-guide">{keys !== 'classic' ? <><span><Dot kind="word"/>不懂<kbd>1</kbd></span>
+      <span><Dot kind="key"/>重点<kbd>2</kbd></span>
+      {keys === 'intuitive' && <span><Dot kind="doubt"/>存疑<kbd>3</kbd></span>}</> :
       kinds.map((k,i) => <span key={k}><Dot kind={k}/>{labels[k]}<kbd>{i + 1}</kbd></span>)}</div>
-    <p>按住 Ctrl 继续拖选或双击，可以把不相邻的词标成一组。按住 Alt 拖选可暂时关闭吸附。</p>
+    <p>{connected && !examLocked(doc.task) ? '按 Q 在选区提问。' : !examLocked(doc.task) ? '收录生词后可在本地查词。' : '交卷后可查词和提问。'}按住 Ctrl 追加不相邻的片段。</p>
+    <button className="link" onClick={plan}><SlidersHorizontal size={14}/>标注方案与划词菜单</button>
   </div>
   return <>
     <div className="filters">
@@ -73,7 +88,7 @@ function Notes({ doc, lines, activate, edit, active, resolve, review, lookup, fo
           <span>{filter === 'all' ? '全部类型' : labels[filter]}</span><ChevronDown size={13}/>
           <select aria-label="标注类型筛选" value={filter} onChange={e => setFilter(e.target.value as Kind | 'all')}>
             <option value="all">全部类型</option>
-            {kinds.map(k => <option key={k} value={k}>{labels[k]} ({doc.annotations.filter(m => m.type === k).length})</option>)}
+            {kinds.map(k => <option key={k} value={k}>{labels[k]} ({doc.annotations.filter(m => hasKind(m, k)).length})</option>)}
           </select>
         </label>
         <span className="grow"/>
@@ -86,17 +101,22 @@ function Notes({ doc, lines, activate, edit, active, resolve, review, lookup, fo
       </div>}
     </div>
     <div className="rail-scroll">
+      {guide}
       {matches.length === 0 && <div className="empty">没有匹配的标注。<button className="link" onClick={() => { setStage('all'); setFilter('all') }}>清除筛选</button></div>}
       {matches.map(mark => <section key={mark.id} data-entry={mark.id} className={'entry ' + mark.type + (active === mark.id ? ' current' : '')}>
-        <div className="row entry-top"><Tag kind={mark.type}/>
+        <div className="row entry-top">{mark.retained ? <span className="meta">保留资料</span> : <Tag kind={mark.type}/>}
           <span className="meta">{lineLabel(lines, mark)}</span>
           <span className="grow"/>
-          {!examLocked(doc.task) && !mark.anchor.orphaned && (mark.type === 'word' || mark.type === 'phrase') &&
+          {!examLocked(doc.task) && !mark.anchor.orphaned && vocabularyKind(mark) &&
             <IconButton label="本地查词" icon={BookOpen} onClick={() => lookup(mark)}/>}
           {expanded && <IconButton label={mark.resolved ? '重新打开' : '标为已解决'} active={mark.resolved} icon={CircleCheck} onClick={() => resolve(mark)}/>}
           <IconButton label={mark.review ? '移出复习' : '加入复习'} active={mark.review} icon={BookmarkPlus} onClick={() => review(mark)}/>
           <IconButton label="编辑标注" icon={Pencil} onClick={() => edit(mark)}/>
         </div>
+        {(mark.also || conflicts.has(keyOf(mark.anchor))) && <div className="row also-tags">
+          {kindsOf(mark).slice(1).map(k => <Tag key={k} kind={k}/>)}
+          {conflicts.has(keyOf(mark.anchor)) && <span className="meta">同处旧记录 · 请核对</span>}
+        </div>}
         <button className="excerpt" lang="en" title="定位到原文" onClick={() => activate(mark)}>
           {mark.anchor.quote.slice(0, 600)}
         </button>
@@ -131,7 +151,7 @@ function CoachPanel({ doc, lines, connected, target, focusTarget, activate, plan
   const input = useRef<HTMLTextAreaElement>(null)
   const enabled = connected && doc.reading.assistance === 'passive'
   const mark = doc.annotations.find(m => m.id === target.annotationId)
-  const label = target.parentId ? '追问' : mark ? labels[mark.type] : '选区'
+  const label = target.parentId ? '追问' : mark ? kindsOf(mark).map(k => labels[k]).join('、') || '资料' : '选区'
   const last = doc.feedback.length
   const messages = useMemo(() => [...doc.feedback].reverse(), [doc.feedback])
   const action = (q: string) => { typeQuestion(q); input.current?.focus() }
@@ -199,10 +219,12 @@ export function Rail(props: RailProps) {
   const { doc, active, tab, setTab, hide, task } = props
   const locked = examLocked(doc.task)
   useEffect(() => {
-    if (!active) return
+    if (!active) { props.positions.active = ''; return }
+    if (props.positions.active === active) return
     const el = ref.current?.querySelector<HTMLElement>('[data-entry="' + active + '"]')
     const scroller = el?.parentElement
     if (!el || !scroller) return
+    props.positions.active = active
     const rect = el.getBoundingClientRect(), box = scroller.getBoundingClientRect()
     if (rect.top < box.top || rect.bottom > box.bottom) scroller.scrollTop += rect.top - box.top
   }, [active, tab, doc.feedback.length])

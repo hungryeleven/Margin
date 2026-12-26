@@ -41,15 +41,16 @@ export function useProgress(session: ReadingSession, area: RefObject<HTMLDivElem
     // should keep a fallback font's geometry after the bundled face loads.
     void document.fonts.ready.then(() => { if (visible && !touched) restore() })
     node.addEventListener('scroll', read, { passive: true })
-    let width = node.clientWidth
+    const sheet = node.querySelector<HTMLElement>('.sheet')!
+    let width = sheet.clientWidth
     const observer = new ResizeObserver(() => {
-      if (width === node.clientWidth) return
-      width = node.clientWidth
+      if (!sheet.clientWidth || width === sheet.clientWidth) return
+      width = sheet.clientWidth
       const { position, progress } = session.doc.reading
       if (progress > .999) node.scrollTop = node.scrollHeight
       else if (position > 0) jump(node, lines, position, 'reading', progress)
     })
-    observer.observe(node)
+    observer.observe(sheet)
     return () => {
       visible = false
       observer.disconnect()
@@ -100,7 +101,7 @@ function useReadingClock(session: ReadingSession, area: RefObject<HTMLDivElement
       const delta = current - c.last
       c.last = current
       if (session.doc.completion.finishedAt || document.hidden || !document.hasFocus()) return
-      if (document.querySelector('.mg-root dialog[open]')) {
+      if (node.closest('[inert]') || document.querySelector('.mg-root dialog[open]')) {
         c.interacted = current
         c.baseline = session.doc.reading.seconds + Math.floor(c.extra / 1000)
         return
@@ -246,7 +247,7 @@ export function useAssistant(session: ReadingSession, arrived: (note: Feedback) 
     return () => { done = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visible) }
   }, [session, id, port, silent, refresh])
 
-  const send = useCallback(async (target: Target, explicit?: string, options: Pick<Ask, 'inline' | 'turnId' | 'review' | 'automatic'> = {}) => {
+  const send = useCallback(async (target: Target, explicit?: string, options: Pick<Ask, 'inline' | 'turnId' | 'review' | 'automatic' | 'vocabularyIds'> = {}) => {
     const text = (explicit ?? question).trim()
     if (!text || !port.ask || silent || busy || running.current) return false
     const controller = new AbortController()

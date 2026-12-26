@@ -9,6 +9,10 @@ const url = pathToFileURL(resolve(process.env.MARGIN_HTML || 'dist/Margin.html')
 const sentence = 'The current, although unusually strong, did not carry us far.'
 const text = 'The current maps were wrong.\n\n' + sentence + ' The current was slowing.\n\nWe waited.'
 test.beforeEach(async ({ page }) => {
+  // Exercise an existing six-key profile, including upgrades with no saved keys preference.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('margin.v1.active.local')) localStorage.setItem('margin.v1.active.local', 'earlier-profile')
+  })
   await page.goto(url)
   await expect(title(page)).toHaveText('What the Tide Leaves Behind')
   await page.evaluate(() => document.fonts.ready)
@@ -22,6 +26,7 @@ test('mouse selection, nested keyboard marks, edit, resolve, filter, undo, redo 
   const menu = root(page).getByRole('toolbar', { name: '重叠标注' })
   await expect(menu.locator('button')).toHaveCount(2)
   await menu.getByText('生词', { exact: true }).click()
+  await action(page, '编辑此标注').click()
   await page.getByLabel('我的理解').fill('水流')
   await page.getByLabel('备注', { exact: true }).fill('名词，区别于第一个 current')
   await root(page).getByText('旧版标记', { exact: true }).click()
@@ -126,6 +131,7 @@ test('true browser shutdown and relaunch restores the article, marks and reading
   let instance = await chromium.launchPersistentContext(dir, options)
   try {
     const page = await instance.newPage()
+    await page.addInitScript(() => localStorage.setItem('margin.v1.keys', 'classic'))
     await page.goto(url)
     await paste(page, 'Return', text + '\n\n' + 'The long shore stretched out in front of us.\n\n'.repeat(75))
     await drag(page, 0, 3)

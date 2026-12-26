@@ -36,6 +36,8 @@ export class BrowserStore implements Storage {
             // in the same transaction so quota failure leaves the old book intact.
             if (req.result && req.result.file.version < 3) {
               result.previousFile = JSON.stringify(req.result.file)
+            } else if (req.result?.file.version === 3) {
+              result.previousV3 = JSON.stringify(req.result.file)
             }
             store.put(result, id)
           }
@@ -58,7 +60,8 @@ export class BrowserStore implements Storage {
     })
     if (!raw) return
     const record = validateRecord(id, raw)
-    return raw.file.version < 3 ? raw.file : record.previousFile && JSON.parse(record.previousFile)
+    const snapshot = record.previousV3 ?? record.previousFile
+    return raw.file.version < 4 ? raw.file : snapshot && JSON.parse(snapshot)
   }
   async transaction(id: string, change: (old: Stored | null) => Stored) {
     return (await this.access(id, change))!

@@ -5,7 +5,7 @@ import { completed, readingStatus, reread, setBookmark, started } from '../src/c
 import { anchorAt } from '../src/core/text.ts'
 
 const text = 'The water receded.\r\n\r\nIt was time to leave.'
-test('v3 separates completion from scrolling, keeps the first duration and bookmark across rereads', () => {
+test('v4 separates completion from scrolling, keeps the first duration and bookmark across rereads', () => {
   const original = createFile('Two visits', text)
   assert.equal(readingStatus(original).status, '未开始')
   const mark = setBookmark(original, text.indexOf('It'))

@@ -41,17 +41,24 @@ export class DiskStore implements Storage {
       .map(name => name.split('.')[0]).filter(id => idSchema.safeParse(id).success))]
   }
 
-  async read(id: string): Promise<Loaded | null> {
+  // Keep the original bytes alongside the validated record only while a
+  // transaction is open. The backup must match what the revision check read.
+  private async readOriginal(id: string) {
     const path = this.path(id)
-    const load = async (file: string) => validateRecord(id, JSON.parse(await readFile(file, 'utf8')))
-    try { return { record: await load(path) } }
+    const load = async (file: string) => {
+      const source = await readFile(file, 'utf8')
+      const raw = JSON.parse(source)
+      const record = validateRecord(id, raw)
+      return { record, source, version: raw.file.version as number, recovered: false }
+    }
+    try { return await load(path) }
     catch (error) {
       try {
         // A previous version might predate muting, unlinking or a strict exam.
         // The old ID stays available for recovery, never as fresh permission.
-        const record = await load(path + '.bak')
-        record.bindingUnverified = true
-        return { record, recovered: true }
+        const backup = await load(path + '.bak')
+        backup.record.bindingUnverified = true
+        return { ...backup, recovered: true }
       }
       catch (backupError) {
         if (hasCode(error, 'ENOENT') && hasCode(backupError, 'ENOENT')) return null
@@ -60,14 +67,22 @@ export class DiskStore implements Storage {
     }
   }
 
+  async read(id: string): Promise<Loaded | null> {
+    const entry = await this.readOriginal(id)
+    if (!entry) return null
+    return { record: entry.record, ...(entry.recovered ? { recovered: true } : {}) }
+  }
+
   async previous(id: string) {
     const path = this.path(id)
-    const old = await this.read(id)
+    const old = await this.readOriginal(id)
     if (!old?.record.upgraded) return
-    const source = path + (old.recovered ? '.bak' : '')
-    const raw = JSON.parse(await readFile(source, 'utf8'))
-    if (raw.file.version < 3) return raw.file
-    const archived = JSON.parse(await readFile(path + '.pre-v3', 'utf8'))
+    if (old.version < 4) return JSON.parse(old.source).file
+    const snapshot = await readFile(path + '.pre-v4', 'utf8').catch(error => {
+      if (!hasCode(error, 'ENOENT')) throw error
+      return readFile(path + '.pre-v3', 'utf8')
+    })
+    const archived = JSON.parse(snapshot)
     validateRecord(id, archived)
     return archived.file
   }
@@ -94,23 +109,22 @@ export class DiskStore implements Storage {
       }
     }
     try {
-      const old = await this.read(id)
+      const old = await this.readOriginal(id)
       const next = validateRecord(id, change(old?.record ?? null))
-      if (old?.record.upgraded) {
-        const prior = path + '.pre-v3'
-        // Preserve private bindings for a rollback, outside the rotating .bak.
-        // Never overwrite the first snapshot, even after repeated upgrades.
-        if (!await stat(prior).catch(error => { if (!hasCode(error, 'ENOENT')) throw error })) {
-          const source = await readFile(path + (old.recovered ? '.bak' : ''), 'utf8')
-          if (JSON.parse(source).file.version < 3) await atomicWrite(prior, source)
-        }
+      if (old && old.version < 4) {
+        const prior = path + (old.version === 3 ? '.pre-v4' : '.pre-v3')
+        const existing = await readFile(prior, 'utf8').catch(error => { if (!hasCode(error, 'ENOENT')) throw error })
+        if (existing === undefined) await atomicWrite(prior, old.source)
+        // A second upgrade following a rollback may contain new work. Preserve
+        // the first immutable snapshot and keep the changed version separately.
+        else if (existing !== old.source) await atomicWrite(prior + '.' + uid(), old.source)
       }
       if (old?.recovered) {
         // Preserve unreadable bytes even if the next rename fails.
         try { await rename(path, path + '.' + uid() + '.damaged') }
         catch (error) { if (!hasCode(error, 'ENOENT')) throw error }
       } else if (old) {
-        await atomicWrite(path + '.bak', JSON.stringify(old.record))
+        await atomicWrite(path + '.bak', old.source)
       }
       await atomicWrite(path, JSON.stringify(next))
       return next

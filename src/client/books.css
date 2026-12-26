@@ -1,13 +1,74 @@
 @scope (.mg-root) {
+  .reader[inert] { visibility: hidden }
+  .shelf-page { position: absolute; inset: 0; z-index: 15; background: var(--paper); color: var(--text);
+    display: flex; flex-direction: column; outline: none; user-select: text }
+  .shelf-page > .bar { flex-shrink: 0 }
+  .shelf-body { flex: 1; overflow: auto; overscroll-behavior: contain; min-height: 0; scrollbar-gutter: stable both-edges }
+  .shelf-inner { width: min(960px, 100% - 56px); margin: clamp(32px,5vh,70px) auto 48px }
+  .shelf-inner h1 { display: flex; align-items: center; gap: 13px; margin-bottom: 27px; color: var(--ink);
+    font: 600 27px/1.4 var(--ui); letter-spacing: -.045em }
+  .shelf-inner h1::before { content: ""; height: 2px; width: 22px; background: var(--clay) }
+  .shelf-inner .books, .shelf-inner .vocab-list { max-height: none; overflow: visible }
+  .shelf-inner .books { margin: 4px 0 14px }
+  .shelf-inner .tabs { margin: 19px 0 0 }
+  .shelf-inner .book-row { padding: 17px 13px; border-radius: 7px; border-color: var(--rule) }
+  .shelf-inner .book-row[aria-current=true] { background: var(--tint); border-color: transparent }
+  .shelf-inner .book-row:not([aria-current]):hover { background: var(--aside) }
+  .shelf-inner .book-main b { font-size: 21px; letter-spacing: -.015em }
+  .shelf-inner .source-path { color: var(--accent); font-size: 12px; line-height: 1.65 }
+  .shelf-inner .modal-foot,.shelf-inner .modal-foot .row { flex-wrap: wrap }
+  .history-page { max-width: 740px }
+  .history-page label { display: block; margin-bottom: 24px }
+  .history-page details { border-top: 1px solid var(--rule); padding: 17px 0; overflow-wrap: anywhere }
+  .history-page summary { font-weight: 550; cursor: pointer; color: var(--accent) }
+  .history-page blockquote { font: 18px/1.65 var(--serif); margin: 16px 0 12px; border-left: 2px solid var(--clay); padding-left: 14px }
+  .history-page p { line-height: 1.9; white-space: pre-wrap }
+  @container margin (max-width: 730px) {
+    .shelf-inner { width: calc(100% - 28px); margin-block: 22px }
+    .shelf-inner h1 { font-size: 22px; margin-bottom: 16px }
+    .shelf-inner .book-row { padding: 12px 5px; gap: 0 }
+    .shelf-inner .book-main b { font-size: 18px }
+    .shelf-inner .shelf-search { flex-wrap: wrap; gap: 7px }
+    .shelf-inner .shelf-search .search { flex: 1 0 100% }
+    .shelf-inner .shelf-search .secondary { margin: 0 }
+    .shelf-inner .shelf-search button { padding-inline: 9px; font-size: 13px }
+    .shelf-inner .organize span { display: none }
+  }
+  .first-read { background: var(--tint); color: var(--ink); padding: 13px 16px; margin: 4px 0 14px; border-radius: 9px; font-size: 13px }
+  .first-read b { color: var(--accent); font-weight: 600 }
+  .first-read p { margin: 5px 0 0; line-height: 1.85 }
+  .first-read button { color: var(--soft); font-size: 12px }
+  .reader > .first-read { margin: 0; border-radius: 0; padding: 8px 18px; font-size: 12px; max-height: 24%; overflow: auto }
+  .reader > .first-read p { display: inline; line-height: 1.65 }
+  .auto-start { font-size: 12px; white-space: nowrap; color: var(--soft); gap: 4px; margin-right: 6px; padding: 7px; border-radius: 6px }
+  .auto-start:hover:not(:disabled) { color: var(--accent); background: var(--hover) }
+  .study-start { align-self: flex-start; gap: 8px }
+  .study { gap: 13px }
+  .study-list,.study-prior { max-height: 31vh; overflow: auto; overscroll-behavior: contain }
+  .study-row { padding: 9px 4px; border-bottom: 1px solid var(--rule) }
+  .study b[lang=en], .study-preview [lang=en] { font: 570 18px/1.5 var(--serif); overflow-wrap: anywhere }
+  .study p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; color: var(--soft); font-size: 13px }
+  .study-row .meta { flex-shrink: 0 }
+  .study input[type=checkbox] { margin: 0; flex: none; width: 16px; height: 16px; accent-color: var(--accent) }
+  .study-prior summary { color: var(--accent); cursor: pointer; font-size: 13px }
+  .study-prior section { margin-top: 12px }
+  .study-preview { background: var(--tint); padding: 15px; border-radius: 9px; display: grid; gap: 8px }
+  .study-preview .primary { justify-self: end }
+  .exam-options { gap: 12px; flex-wrap: wrap; align-items: center }
+  .exam-options .checkline { margin: 0; gap: 4px; font-size: 13px }
+  .exam-tag { font: 550 11px/1.6 var(--ui); color: var(--accent); background: var(--tint); border-radius: 4px;
+    padding: 1px 5px; white-space: nowrap; flex: none }
   .auto-stop { font-size: 12px; white-space: nowrap; border-radius: 6px; color: var(--accent); background: var(--tint);
     padding: 7px 9px; gap: 4px; margin-right: 8px }
   .auto-stop:hover { box-shadow: inset 0 0 0 1px var(--accent) }
   .auto-dialog p { line-height: 1.8 }
   @container margin (max-width: 850px) {
-    .auto-stop span { display: none }
+    .auto-start span, .auto-stop span { display: none }
+    .auto-start { margin: 0; padding: 4px }
     .auto-stop { margin-right: 0; padding: 5px }
   }
   @container margin (max-width: 510px) {
+    .bar:has(.auto-start) .file-actions .tool:first-of-type { display: none }
     .bar:has(.auto-stop) .file-actions, .bar:has(.auto-stop) .bar-name { display: none }
   }
   .definition { position: absolute; z-index: 2; bottom: 51px; left: 50%; transform: translateX(-50%); background: var(--surface);
@@ -45,7 +106,7 @@
   .wordbook-filters select { width: auto }
   .wordbook-filters .checkline { gap: 5px }
   .wordbook .subtle { margin-block: 6px }
-  dialog.window[open]:has(.wordbook), .wordbook { display: flex; flex-direction: column }
+  .wordbook { display: flex; flex-direction: column }
   .wordbook { min-height: 0 }
   .wordbook > :not(.vocab-list) { flex: none }
   .vocab-list { min-height: 130px; max-height: min(62dvh, 620px); overflow-y: auto; border-top: 1px solid var(--rule) }

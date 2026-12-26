@@ -5,13 +5,15 @@ import { expect } from '@playwright/test'
 import { command, isolatedEnv, openPanel, startHost } from './dsh-runtime.mjs'
 import { action, exportFile, root, title } from '../tests/browser/actions.ts'
 
-// First create a real v2 record on the released v0.1 plugin in a throwaway
-// Web home. Re-open in v0.2, then re-install v0.1 against a pre-upgrade copy.
+// Create a native v2/v3 record in a throwaway Web home. Open in v0.3,
+// then reinstall that original plugin against a pre-upgrade copy.
 await mkdir('.work', { recursive: true })
 const home = await mkdtemp(resolve('.work/upgrade-'))
-const env = { ...isolatedEnv(home), MARGIN_TEST_LEGACY: '1' }
-const old = resolve(process.argv[2] ?? 'artifacts/stable-0.1.0/dsh-margin-0.1.0.tgz')
-const current = resolve(process.argv[3] ?? 'artifacts/dsh-margin-0.2.0.tgz')
+const old = resolve(process.argv[2] ?? 'artifacts/stable-0.2.0/dsh-margin-0.2.0.tgz')
+const current = resolve(process.argv[3] ?? 'artifacts/dsh-margin-0.3.0.tgz')
+const oldVersion = old.includes('0.1.0') ? '0.1.0' : '0.2.0'
+const oldFormat = oldVersion === '0.1.0' ? 2 : 3
+const env = { ...isolatedEnv(home), MARGIN_TEST_LEGACY: oldVersion }
 const shelf = join(home, 'margin/library')
 const before = join(home, 'before')
 const patch = join(home, 'private.yml')
@@ -45,10 +47,10 @@ async function ask(page, count) {
   return exportFile(page)
 }
 let original
-await install(old, '0.1.0')
+await install(old, oldVersion)
 await run(env, async page => {
   original = await ask(page, 1)
-  assert.equal(original.version, 2)
+  assert.equal(original.version, oldFormat)
   assert.equal(original.feedback[0].source, 'tool')
 })
 await cp(shelf, before, { recursive: true, force: false, errorOnExist: true })
@@ -57,11 +59,13 @@ const filePath = join(shelf, filename)
 const pre = await readFile(join(before, filename), 'utf8')
 const sid = JSON.parse(pre).sessionId
 assert.ok(sid)
-console.log('PASS v0.1 native conversation and offline private snapshot')
-await install(current, '0.2.0')
+console.log('PASS old native conversation and offline private snapshot')
+await install(current, '0.3.0')
 await run(env, async page => {
   const article = await exportFile(page)
-  assert.equal(article.version, 3)
+  assert.equal(article.version, 4)
+  assert.equal(await page.evaluate(() => localStorage.getItem('margin.v1.keys')), 'classic')
+  await expect(root(page).locator('.first-read')).toHaveCount(0)
   assert.deepEqual(article.article, original.article)
   assert.deepEqual(article.annotations, original.annotations)
   assert.deepEqual(article.feedback, original.feedback)
@@ -72,19 +76,19 @@ await run(env, async page => {
   assert.equal(next.feedback[1].source, 'tool')
   assert.ok(!JSON.stringify(next).includes(sid))
   assert.equal(JSON.parse(await readFile(filePath, 'utf8')).sessionId, sid)
-  assert.equal(await readFile(filePath + '.pre-v3', 'utf8'), pre)
+  assert.equal(await readFile(filePath + (oldFormat === 2 ? '.pre-v3' : '.pre-v4'), 'utf8'), pre)
 })
-console.log('PASS v0.2 retained v0.1 session in its original location, annotations and pre-v3 bytes')
-await install(old, '0.1.0')
+console.log('PASS v0.3 retained original session, annotations and legacy bytes')
+await install(old, oldVersion)
 const restored = join(home, 'restored')
 await cp(before, restored, { recursive: true, force: false, errorOnExist: true })
 await run({ ...env, MARGIN_LIBRARY_DIR: restored }, async page => {
   const article = await exportFile(page)
-  assert.equal(article.version, 2)
+  assert.equal(article.version, oldFormat)
   assert.deepEqual(article.annotations, original.annotations)
   assert.deepEqual(article.feedback, original.feedback)
   assert.equal(JSON.parse(await readFile(join(restored, filename), 'utf8')).sessionId, sid)
 })
 assert.equal((await readFile(join(before, filename), 'utf8')), pre)
-assert.equal(JSON.parse(await readFile(filePath, 'utf8')).file.version, 3)
-console.log('PASS rollback with preserved v0.1 shelf, retaining the v0.2 copy')
+assert.equal(JSON.parse(await readFile(filePath, 'utf8')).file.version, 4)
+console.log('PASS rollback with preserved shelf, retaining the v0.3 copy')

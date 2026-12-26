@@ -1,5 +1,12 @@
 /* The reader owns these styles. Host navigation and shell geometry stay native. */
 @scope (.mg-root) {
+  .bubble button[aria-pressed=true] { color: var(--accent); background: var(--tint); box-shadow: inset 0 0 0 1px var(--accent) }
+  .bubble button.cancel-label { color: var(--clay) }
+  .quick-note { width: min(318px, 80cqw); padding: 7px }
+  .quick-note textarea { padding: 10px; width: 100%; font-size: 14px; line-height: 1.6 }
+  .quick-note .row { margin-top: 5px }
+  .bubble .quick-note button.primary { background: var(--accent); color: var(--paper) }
+  .also-tags { flex-wrap: wrap; gap: 7px; padding: 2px 0 4px }
   .bar { padding-left: max(30px, var(--dsh-frame-leading-clearance, 0px)) }
   .layout-button { gap: 6px }
   .layout-button.selected { color: var(--accent) }
@@ -70,11 +77,21 @@
   .question-editor .icon svg { width: 15px; height: 15px }
   .question-editor .choice { margin-top: 8px }
 
-  /* Bring questions within one glance even on a wide monitor. */
-  .desk:has(> .task-rail) { margin-inline: auto; width: 100%; max-width: calc(var(--measure) + 722px) }
-  .task-rail { width: clamp(330px, 27cqw, 406px) }
-  @container (min-width: 1480px) {
-    .desk:has(> .task-rail) { border-inline: 1px solid var(--rule) }
+  .desk { width: 100% }
+  .task-rail { width: clamp(330px, 25cqw, 400px) }
+  .independent .rail-head { font-size: 14px; font-weight: 600; color: var(--accent) }
+  .task-rail.independent .rail-head { gap: 8px }
+  .single-task > .task-rail {
+    margin-right: max(0px, calc(var(--reader-width) - var(--origin) - var(--measure) - 508px));
+    border-right: 1px solid var(--rule)
+  }
+  @container margin (min-width: 1170px) {
+    .sheet {
+      margin-left: min(var(--origin), max(68px, calc(100% - var(--measure) - 68px)));
+      padding-top: clamp(52px, calc(var(--reader-width) * .052), 83px)
+    }
+    .headline h1 { font-size: 46px }
+    .headline .long-title { font-size: 37px }
   }
   .task-rail .rail-head { gap: 20px; padding-left: 22px }
   .task-rail .rail-head > button:not(.icon) { gap: 5px }
