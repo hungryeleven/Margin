@@ -1,0 +1,187 @@
+/* The reader owns these styles. Host navigation and shell geometry stay native. */
+@scope (.mg-root) {
+  .bar { padding-left: max(30px, var(--dsh-frame-leading-clearance, 0px)) }
+  .layout-button { gap: 6px }
+  .layout-button.selected { color: var(--accent) }
+  .layouts { min-width: 218px }
+  .layouts button { display: grid; grid-template-columns: 21px 1fr 16px; gap: 9px; padding: 10px 12px; width: 100%; text-align: left; font-size: 13px; border-radius: 6px }
+  .layouts button[aria-checked=true] { color: var(--accent); background: var(--tint) }
+  .layouts button:hover { background: var(--hover) }
+  .layouts small { display: block; font-size: 12px; color: var(--soft); margin-top: 2px }
+  .headline .long-title { font-size: clamp(28px,4cqw,37px); line-height: 1.24; letter-spacing: -.026em; text-wrap: pretty }
+  .finish .end-reading { background: var(--tint); color: var(--accent); font-weight: 550; padding: 8px 13px; border-radius: 6px; font-size: 13px }
+  .finish .end-reading:hover { box-shadow: inset 0 0 0 1px var(--accent) }
+  .unpainted mark { background: none; text-decoration: none; border: none; box-shadow: none !important }
+  .unpainted .pin { display: none }
+  ::highlight(margin-evidence) { text-decoration: underline var(--clay) 1.5px; background-color: color-mix(in srgb, var(--sun) 12%, transparent) }
+  .control-grid { display: grid; grid-template-columns: 2fr 3fr; gap: 16px; font-size: 13px; border-top: 1px solid var(--rule); padding-top: 14px }
+  .control-grid + .subtle { margin-top: -8px }
+  .book-main .meta { white-space: normal; overflow-wrap: anywhere }
+  .window .checkline { font-size: 13px; color: var(--soft); cursor: pointer }
+  .tabs + .checkline { margin: 10px 0 4px }
+  .modal-foot { flex-wrap: wrap }
+  .timer-editor h3 { font-size: 17px; margin-bottom: 5px; color: var(--accent) }
+  .timer-fields label { flex: 1 }
+  .timer-fields input { width: 100%; margin-top: 6px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--paper); font: inherit }
+  .notice:has([role=status]), .reader .notice { flex-wrap: wrap }
+  .time.paused { color: var(--accent); font-weight: 550 }
+  .status .bookmark-link { background: var(--tint); border-radius: 4px; padding: 3px 6px; gap: 3px }
+  .legacy-mark, .timer-editor details { font-size: 13px; color: var(--soft) }
+  .legacy-mark summary, .timer-editor summary { cursor: pointer }
+  .legacy-mark[open] summary, .timer-editor details[open] summary { margin-bottom: 8px }
+  .filters .choice button { padding-inline: 4px }
+  .entry.word { padding-block: 10px 13px }
+  .entry.word .entry-top { margin-bottom: 2px }
+  .entry.word .excerpt { font-weight: 580; font-size: 17px }
+  .entry.word .own, .entry.word .personal { margin-top: 4px }
+  .entry.word.current::before { top: 12px; bottom: 12px }
+  .reading-area { overflow-anchor: none }
+
+  /* Keep the question near the visible text; no backdrop and no focus trap. */
+  .inline-card { position: absolute; visibility: hidden; width: min(394px, calc(100% - 18px)); max-height: min(440px, 66%); overflow: auto;
+    background: var(--surface); border: 1px solid var(--line); box-shadow: 0 14px 40px #11291e1a, 0 2px 6px #14211d0e;
+    padding: 12px 15px 15px; border-radius: 12px; z-index: 10; overscroll-behavior: contain }
+  .inline-card header { gap: 7px; color: var(--accent); margin-bottom: 8px; font-size: 13px }
+  .inline-card b { flex: none; font-weight: 600 }
+  .inline-card header .icon { width: 25px; height: 25px; min-height: 0; margin-right: -4px }
+  .inline-card header .icon svg { width: 15px }
+  .inline-card header .cut { color: var(--soft); font: 500 15px/1.55 var(--serif); padding-left: 10px; border-left: 1px solid var(--line); margin-left: 4px }
+  .inline-card .quick { gap: 6px; margin: 2px 0 10px }
+  .inline-card .compose-box { padding: 9px 10px 6px }
+  .inline-card .compose-box .icon { width: 27px; height: 27px; min-height: 27px; border-radius: 50%; background: var(--accent); color: var(--paper) }
+  .inline-card .compose-box textarea { line-height: 1.65 }
+  .inline-card [role=alert] { margin-top: 7px }
+  .inline-answer .advice { user-select: text; white-space: pre-wrap; line-height: 1.85; color: var(--ink); overflow-wrap: anywhere }
+  .inline-answer .quick { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--rule) }
+  .inline-wait { font-size: 13px; color: var(--soft) }
+
+  .question-editor { gap: 11px; padding-top: 2px }
+  .import-form .question-editor { border-top: 1px solid var(--rule); padding-top: 14px }
+  .question-editor .edit-nav { gap: 4px; padding: 4px; background: var(--tint); border-radius: 7px }
+  .edit-nav select, .edit-options textarea, .edit-options select { margin: 0; padding: 6px 8px; font-size: 13px }
+  .edit-nav select { background: none; border: none; color: var(--accent); font-weight: 550 }
+  .edit-stem { display: grid; grid-template-columns: 62px 1fr; gap: 12px; font-size: 13px }
+  .edit-stem textarea, .question-editor label textarea, .edit-options textarea { font: 16px/1.45 var(--serif) }
+  .question-editor textarea::placeholder { font: 14px/1.6 var(--ui) }
+  .edit-options { display: flex; flex-direction: column; gap: 7px }
+  .edit-options:empty { display: none }
+  .edit-options select { width: 57px; flex: none; color: var(--accent) }
+  .edit-options textarea { min-height: 38px; field-sizing: content; max-height: 125px }
+  .question-editor .icon svg { width: 15px; height: 15px }
+  .question-editor .choice { margin-top: 8px }
+
+  /* Bring questions within one glance even on a wide monitor. */
+  .desk:has(> .task-rail) { margin-inline: auto; width: 100%; max-width: calc(var(--measure) + 722px) }
+  .task-rail { width: clamp(330px, 27cqw, 406px) }
+  @container (min-width: 1480px) {
+    .desk:has(> .task-rail) { border-inline: 1px solid var(--rule) }
+  }
+  .task-rail .rail-head { gap: 20px; padding-left: 22px }
+  .task-rail .rail-head > button:not(.icon) { gap: 5px }
+  .task-top { padding: 15px 22px 13px; border-bottom: 1px solid var(--rule) }
+  .task-meta { gap: 12px; color: var(--soft); font-size: 12px }
+  .task-meta b { color: var(--accent); font-weight: 600; letter-spacing: .03em }
+  .uncertain { color: var(--clay) }
+  .question-list { gap: 7px; padding: 4px 2px 3px; margin: 5px -2px 0; overflow: auto; scrollbar-width: thin }
+  .question-list button { min-width: 36px; height: 32px; padding-inline: 7px; border-radius: 6px; position: relative; background: var(--surface); color: var(--soft); border: 1px solid var(--line); font-size: 13px; font-weight: 550 }
+  .question-list button.answered { background: var(--tint); color: var(--accent); border-color: transparent }
+  .question-list button[aria-current=step] { color: var(--paper); background: var(--accent); border-color: var(--accent) }
+  .question-list button[aria-current=step]:hover { color: var(--paper) }
+  .question-list button.flagged::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--clay); position: absolute; top: -3px; right: -3px; box-shadow: 0 0 0 2px var(--aside) }
+  .task-scroll { padding-inline: 22px; padding-bottom: 20px }
+  .task-stem { background: var(--aside); padding: 14px 0 16px; z-index: 1 }
+  .task-stem.sticky { position: sticky; top: 0 }
+  .task-stem .eyebrow { font-size: 12px; color: var(--accent); letter-spacing: .035em }
+  .stem { white-space: pre-wrap; text-align: left; user-select: text; overflow-wrap: anywhere; font: 555 20px/1.46 var(--serif); margin-top: 4px; max-height: min(25vh, 230px); overflow: auto }
+  .pinned-task { padding: 9px 22px 11px; background: var(--tint); color: var(--accent) }
+  .pinned-task .stem { display: block; margin: 2px 0; width: 100%; color: var(--ink); font-size: 16px; max-height: min(18vh, 135px) }
+  .answers { display: flex; flex-direction: column; gap: 9px }
+  .answer { min-height: 43px; border: 1px solid var(--rule); border-radius: 8px; padding: 10px 11px; text-align: left;
+    width: 100%; display: grid; grid-template-columns: 22px minmax(0,1fr) auto; align-items: start; justify-content: start; gap: 9px; color: var(--text); background: var(--surface) }
+  .answer:not(:disabled):hover { border-color: var(--accent) }
+  .answer span[lang] { white-space: pre-line; overflow-wrap: anywhere; font: 410 16px/1.46 var(--serif) }
+  .answer .letter { display: grid; place-items: center; border-radius: 50%; font: 550 12px/1 var(--ui); color: var(--soft); background: var(--hover); width: 22px; height: 22px }
+  .answer[aria-pressed=true] { color: var(--press); border-color: var(--accent); background: var(--tint) }
+  .answer[aria-pressed=true] .letter { background: var(--accent); color: var(--paper) }
+  .answer:disabled { opacity: 1 }
+  .answer svg { margin-top: 3px }
+  .task-flag { margin: 10px 0 12px -8px }
+  .task-flag [aria-pressed=true] { color: var(--clay) }
+  .task-flag [aria-pressed=true] svg { fill: currentColor }
+  .evidence { padding: 17px 0 16px; border-block: 1px solid var(--line) }
+  .evidence b { font-size: 13px; display: inline-flex; gap: 7px; align-items: center; font-weight: 600 }
+  .evidence b svg { color: var(--accent) }
+  .evidence p { margin-top: 10px; font-size: 12px }
+  .evidence-group { padding-top: 9px }
+  .evidence-group .row { margin-right: -5px }
+  .evidence-part { display: flex; align-items: baseline; justify-content: flex-start; width: 100%; gap: 9px; margin-top: 6px;
+    white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; padding-left: 9px; border-left: 2px solid var(--sun) }
+  .evidence-part span:first-child:not([lang]) { flex: none; color: var(--soft); font-size: 11px }
+  .evidence-part span[lang] { font: 450 15px/1.5 var(--serif); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden }
+  .task-places { margin-top: 17px; gap: 20px; flex-wrap: wrap }
+  .exam-tip { font-size: 12px; margin-top: 13px }
+  .task-footer { padding: 15px 22px; border-top: 1px solid var(--rule) }
+  .task-footer .row { justify-content: space-between }
+  .task-footer .primary,.task-footer .secondary { padding-inline: 14px }
+  .submit-check { padding: 0 0 16px; margin-bottom: 14px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.7 }
+  .submit-check p { margin-bottom: 12px }
+
+  .finish-body { gap: 15px }
+  .finish-title { border-bottom: 1px solid var(--rule); padding-bottom: 16px }
+  .finish-title .eyebrow { color: var(--accent); display: flex; align-items: center; gap: 6px }
+  .finish-title h3 { margin: 7px 0 9px; font: 580 25px/1.3 var(--serif); letter-spacing: -.02em; overflow-wrap: anywhere }
+  .finish-body textarea { line-height: 1.8 }
+  .finish-body .review-wait, .review-select { font-size: 13px; color: var(--accent) }
+  .review-select select { width: auto; max-width: 65%; padding: 7px 10px; font-size: 13px; margin: 0 }
+  .review-text,.own-summary p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.95 }
+  .review-text { min-height: 80px; max-height: 42vh; overflow: auto; padding: 3px 8px 8px 0; font-size: 15px; line-height: 1.85 }
+  .review-text > div + div { margin-top: 15px }
+  .review-text h4 { font-size: 14px; color: var(--accent); margin: 0 0 3px; font-weight: 600 }
+  .review-text p { margin: 0 }
+  .own-summary { padding: 10px 15px; background: var(--aside); border-left: 2px solid var(--accent); font-size: 13px; max-height: 175px; overflow: auto }
+  .own-summary b { font-size: 12px; color: var(--accent) }
+  .own-summary p { margin-top: 4px }
+
+  @container margin (max-width: 1060px) {
+    .task-rail { width: 306px }
+    .task-scroll { padding-inline: 17px }
+    .task-top,.task-footer { padding-inline: 17px }
+    .task-rail .rail-head { gap: 16px; padding-inline: 17px }
+    .task-meta { gap: 8px }
+    .bar { padding-left: max(16px, var(--dsh-frame-leading-clearance, 0px)) }
+  }
+  @container margin (max-width: 869px) {
+    .task-rail { width: min(375px,95%) }
+  }
+  @container margin (max-width: 620px) {
+    .bar { padding-left: max(10px, var(--dsh-frame-leading-clearance, 0px)) }
+    .layouts { right: -86px }
+    .inline-card { padding-inline: 12px }
+    .status .sync { white-space: nowrap }
+    .finish { gap: 10px }
+  }
+  @container margin (max-width: 425px) {
+    .bar .separator,.bar .file-actions .tool:first-of-type { display: none }
+    .file-actions { gap: 0 }
+    .status { gap: 6px }
+    .status .icon, .status .sync svg { display: none }
+    .status .link { font-size: 11px }
+    .status .meta-sep, .status .time svg, .status .time.paused:has(+ .bookmark-link) span { display: none }
+    .status .time.paused:has(+ .bookmark-link) svg { display: block }
+  }
+  @media (max-width: 520px) {
+    .control-grid { grid-template-columns: 1fr 1.7fr; gap: 8px }
+    .control-grid select { padding-inline: 6px; font-size: 13px }
+    .finish-body .modal-foot { gap: 7px }
+    .modal-foot .primary,.modal-foot .secondary { padding-inline: 10px }
+  }
+  @media (max-height: 660px) {
+    .task-top { padding-block: 6px }
+    .task-rail .rail-head { min-height: 43px }
+    .task-stem { padding-block: 6px 10px }
+    .task-stem.sticky { position: static }
+    .task-footer { padding-block: 9px }
+    .pinned-task .stem { max-height: 12vh }
+    .inline-card { max-height: 70% }
+  }
+}

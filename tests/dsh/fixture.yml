@@ -1,0 +1,6 @@
+# Isolated temporary DSH_HOME only. Never used by the shipped plugin.
+- id: session-title-llm
+  disabled: true
+- insert:
+    - id: margin-test-stream
+      name: ./fixture.js

@@ -1,0 +1,208 @@
+import * as React from 'react'
+import { useRef, useState } from 'react'
+import { Monitor, Moon, Sun, Trash2, Check, RotateCcw, Unlink, Scan, BookOpen, ListChecks, ChevronDown, TextSelect } from 'lucide-react'
+import { kinds, labels, modes, modeLabels, type Kind, type Mark, type Reading } from '../core/model.ts'
+import type { Anchor } from '../core/text.ts'
+import { defaults, Dialog, Dot, IconButton, useOutside, type Preferences } from './ui.tsx'
+import { errorText as errorFallback, preference, remember } from './session.ts'
+import { autoSidebar } from './sidebar.ts'
+
+export type Controls = { menu: 'full' | 'simple' | 'hidden'; keys: 'classic' | 'simple'; local: boolean }
+export function loadControls(): Controls {
+  const menu = preference('menu')
+  return { menu: menu === 'hidden' || menu === 'simple' ? menu : 'full',
+    keys: preference('keys') === 'simple' ? 'simple' : 'classic', local: preference('localLookup') !== 'off' }
+}
+const layouts = {
+  standard: ['标准阅读', BookOpen, '正文与标注、伴读'],
+  focus: ['专注阅读', Scan, '只看正文，按 F 切换'],
+  task: ['任务阅读', ListChecks, '逐题作答与原文证据'],
+} as const
+export type Layout = keyof typeof layouts
+export function LayoutMenu({ value, open, close, show, change }: {
+  value: Layout; open: boolean; close(): void; show(): void; change(v: Layout): void
+}) {
+  const [label, Icon] = layouts[value]
+  const ref = useRef<HTMLDivElement>(null)
+  useOutside(ref, () => { if (open) close() })
+  return <div className="relative">
+    <button className={'tool layout-button' + (value !== 'standard' ? ' selected' : '')} title={label}
+      aria-label="阅读布局" aria-expanded={open} onClick={() => open ? close() : show()}>
+      <Icon size={16}/><span>{label}</span><ChevronDown size={12}/>
+    </button>
+    {open && <div ref={ref} className="popover layouts" role="menu" aria-label="选择布局">
+      {(Object.keys(layouts) as Layout[]).map(key => {
+        const [title, Glyph, caption] = layouts[key]
+        return <button key={key} role="menuitemradio" aria-checked={key === value} aria-label={title}
+          onClick={() => { change(key); close() }}>
+          <Glyph size={17}/><span>{title}<small>{caption}</small></span>{key === value && <Check size={15}/>}
+        </button>
+      })}
+    </div>}
+  </div>
+}
+
+export function TypeMenu({ value, change, close }: { value: Preferences; change(v: Preferences): void; close(): void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useOutside(ref, close)
+  return <div ref={ref} role="dialog" aria-label="排版与主题" className="popover type-menu stack">
+    <div className="row"><b>阅读外观</b><span className="grow"/><IconButton icon={RotateCcw} label="恢复默认外观" onClick={() => change(defaults)}/></div>
+    <div className="choice">
+      {([['paper', Sun, '明亮'], ['night', Moon, '深色'], ['system', Monitor, '跟随系统']] as const)
+        .map(([theme, Icon, label]) => <button key={theme} aria-pressed={value.theme === theme} onClick={() => change({ ...value, theme })}>
+          <Icon size={15}/>{label}
+        </button>)}
+    </div>
+    <label>英文字体
+      <select aria-label="英文字体" value={value.font} onChange={e => change({ ...value, font: e.target.value as Preferences['font'] })}>
+        <option value="serif">Source Serif 4 · 书籍衬线</option>
+        <option value="georgia">Georgia · 经典衬线</option>
+        <option value="sans">System Sans · 无衬线</option>
+      </select>
+    </label>
+    {([['size', '字号', 16, 30, 1], ['leading', '行距', 1.4, 2.3, 0.02], ['width', '栏宽', 500, 860, 10]] as const)
+      .map(([key, label, min, max, step]) => <label className="slider" key={key}>
+        {label}<input aria-label={label} type="range" min={min} max={max} step={step} value={value[key]}
+          onChange={e => change({ ...value, [key]: Number(e.target.value) })}/><output>{value[key]}</output>
+      </label>)}
+    <label className="row checkline"><input type="checkbox" checked={value.numbers}
+      onChange={e => change({ ...value, numbers: e.target.checked })}/>显示段落编号</label>
+  </div>
+}
+
+const guidance = {
+  extensive: '抓住主线，略过不影响大意的细节。',
+  intensive: '拆分句子结构，理解词义、修饰与指代。',
+  exam: '围绕阅读任务寻找证据，保留独立答题的机会。',
+  training: '先得到一个线索，自己推断，再核对理解。',
+  review: '回看阅读痕迹，找出反复出现的困难。',
+}
+export function Plan({ reading, save, close, unlink, controls }: {
+  reading: Reading; controls: Controls; save(data: Pick<Reading, 'goal' | 'mode' | 'assistance'>, settings: Controls): void
+  close(): void; unlink?: () => Promise<void>
+}) {
+  const [mode, setMode] = useState(reading.mode)
+  const [goal, setGoal] = useState(reading.goal)
+  const [assistance, setHelp] = useState(reading.assistance)
+  const [fold, setFold] = useState(autoSidebar)
+  const [menu, setMenu] = useState(controls.menu)
+  const [keys, setKeys] = useState(controls.keys)
+  const [local, setLocal] = useState(controls.local)
+  const [info, setInfo] = useState('')
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  return <Dialog title="阅读设置" close={() => { if (!busy) close() }}>
+    <form className="stack" onSubmit={e => {
+      e.preventDefault()
+      if (busy) return
+      if (unlink) remember('autoSidebar', fold ? 'on' : 'off')
+      remember('menu', menu); remember('keys', keys)
+      remember('localLookup', local ? 'on' : 'off')
+      save({ mode, goal, assistance }, { menu, keys, local })
+    }}>
+      <div className="choice">{modes.map(k => <button key={k} type="button" aria-pressed={k === mode}
+        onClick={() => setMode(k)}>{modeLabels[k]}</button>)}</div>
+      <p className="subtle">{guidance[mode]}</p>
+      <label>这次想读懂什么？<textarea rows={3} maxLength={600} value={goal} placeholder="写下一个问题或目标（选填）"
+        onChange={e => setGoal(e.target.value)}/></label>
+      <div className="control-grid">
+        <label>划词菜单<select aria-label="划词菜单" value={menu} onChange={e => setMenu(e.target.value as Controls['menu'])}>
+          <option value="full">完整</option><option value="simple">精简</option><option value="hidden">隐藏</option>
+        </select></label>
+        <label>快捷键方案<select aria-label="快捷键方案" value={keys} onChange={e => setKeys(e.target.value as Controls['keys'])}>
+          <option value="classic">原有 · 1–6 六类标注</option><option value="simple">精简 · 1 不懂，2 重点</option>
+        </select></label>
+      </div>
+      <p className="subtle">这两项适用于所有文章。{keys === 'simple' && '「不懂」自动判断生词、搭配或难句，可在标注中修改。'}
+        {unlink && '选中后按 Q 原位提问。'}按 ? 查看当前键位。</p>
+      <label>标记生词或搭配后<select aria-label="本地词典" value={local ? 'local' : 'off'}
+        onChange={e => setLocal(e.target.value === 'local')}>
+        <option value="off">仅记录</option><option value="local">自动查词 · 本地简释</option>
+      </select></label>
+      <p className="subtle">两种方式都会收录到生词本。词典只在本地查询，未命中不外发。严格考试交卷前只记录。</p>
+      {unlink ? <>
+        <label className="row checkline"><input type="checkbox" checked={fold} onChange={e => setFold(e.target.checked)}/>
+          进入 Margin 时收起 DSH 左侧栏（下次进入生效）</label>
+        <label>伴读方式
+          <select value={assistance} onChange={e => setHelp(e.target.value as Reading['assistance'])}>
+            <option value="passive">按需 · 我提问时才帮忙</option>
+            <option value="silent">静默 · 只记录，不调用伴读</option>
+          </select>
+        </label>
+        <p className="subtle">提问和总结使用 DSH 模型及额度。要让新标生词触发限次建议，请另从「更多操作 → 智能伴读」开启。静默会关闭智能伴读和本篇工具。</p>
+        {confirm ? <>
+          <p className="subtle">将停止本篇智能伴读并断开原会话。旧会话和批注都保留，下次提问将从新会话开始。此操作立即生效。</p>
+          <div className="row">
+            <button type="button" disabled={busy} className="secondary" onClick={() => setConfirm(false)}>保持原会话</button>
+            <button type="button" disabled={busy} className="link danger" onClick={async () => {
+              setBusy(true)
+              try { await unlink(); setInfo('已断开旧会话。下次提问时会重新建立连接，保留现有批注。') }
+              catch (e) { setInfo(errorFallback(e)) }
+              finally { setBusy(false); setConfirm(false) }
+            }}>确认断开旧会话</button>
+          </div>
+        </> : <button type="button" className="link" onClick={() => { setInfo(''); setConfirm(true) }}>
+          <Unlink size={14}/>重连伴读会话</button>}
+        {info && <p className="subtle" role="status">{info}</p>}
+      </> : <p className="subtle">离线版不调用模型。可导出 JSON 在 DSH 插件内继续伴读。</p>}
+      <footer className="row modal-foot"><span className="grow"/><button type="button" className="secondary" disabled={busy} onClick={close}>取消</button>
+        <button className="primary" disabled={busy} type="submit">保存设置</button></footer>
+    </form>
+  </Dialog>
+}
+
+export type MarkChange = Pick<Mark, 'type' | 'interpretation' | 'note' | 'resolved' | 'review' | 'vocabulary'>
+export function EditDialog({ mark, anchor, save, close, remove, adjust }: {
+  mark?: Mark; anchor: Anchor; save(data: MarkChange): void; close(): void; remove(): void
+  adjust(mark: Mark): void
+}) {
+  const [type, setType] = useState<Kind>(mark?.type ?? 'note')
+  const [note, setNote] = useState(mark?.note ?? '')
+  const [interpretation, setInterpretation] = useState(mark?.interpretation ?? '')
+  const [resolved, setResolved] = useState(mark?.resolved ?? false)
+  const [review, setReview] = useState(mark?.review)
+  const changes = { type, note, interpretation, resolved, ...(review !== undefined ? { review } : {}) }
+  const commit = () => save(changes)
+  return <Dialog title={mark ? '编辑标注' : '添加备注'} close={close}>
+    <form className="stack" onSubmit={e => { e.preventDefault(); commit() }}
+      onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); commit() } }}>
+      <blockquote lang="en" className={'quote ' + type}>{anchor.quote}</blockquote>
+      <div className="choice kind-choice">
+        {kinds.map(k => <button key={k} type="button" aria-pressed={type === k} onClick={() => setType(k)}><Dot kind={k}/>{labels[k]}</button>)}
+      </div>
+      <label>我的理解<textarea rows={3} data-focus={type !== 'note' ? '' : undefined} value={interpretation} maxLength={4000}
+        onChange={e => setInterpretation(e.target.value)} placeholder="试着用自己的话说说它的意思…"/></label>
+      <label>备注<textarea rows={2} data-focus={type === 'note' ? '' : undefined} value={note} maxLength={4000}
+        placeholder="想记下的线索、搭配或问题…" onChange={e => setNote(e.target.value)}/></label>
+      <label className="row checkline"><input type="checkbox" checked={!!review} onChange={e => setReview(e.target.checked)}/>加入复习</label>
+      <details className="legacy-mark"><summary>旧版标记</summary>
+        <label className="row checkline"><input type="checkbox" checked={resolved} onChange={e => setResolved(e.target.checked)}/>已解决</label>
+      </details>
+      <footer className="row modal-foot">
+        {mark && <button type="button" className="link danger" onClick={remove}><Trash2 size={15}/>删除标注</button>}
+        {mark && !mark.anchor.orphaned && <button type="button" className="link" onClick={() =>
+          adjust({ ...mark, ...changes })}><TextSelect size={15}/>调整片段</button>}
+        <span className="grow"/>
+        <button type="button" className="secondary" onClick={close}>取消</button>
+        <button type="submit" className="primary"><Check size={15}/>保存</button>
+      </footer>
+    </form>
+  </Dialog>
+}
+
+export function Help({ close, controls, connected }: { close(): void; controls: Controls; connected: boolean }) {
+  return <Dialog title="阅读快捷键" close={close}>
+    <div className="shortcuts">
+      {controls.keys === 'classic' ? kinds.map((k, i) => <div className="row" key={k}><Dot kind={k}/>{labels[k]}<span className="grow"/><kbd>{i + 1}</kbd></div>) :
+        <><div className="row"><Dot kind="word"/>不懂 · 自动判断<span className="grow"/><kbd>1</kbd></div>
+          <div className="row"><Dot kind="key"/>重点<span className="grow"/><kbd>2</kbd></div></>}
+      {connected && <div className="row">原位提问<span className="grow"/><kbd>Q</kbd></div>}
+      <div className="row">关联当前题证据<span className="grow"/><kbd>E</kbd></div>
+      {[['追加片段', 'Ctrl + 拖选 / 双击'], ['临时精确选择', 'Alt + 拖选'],
+        ['打开伴读', 'A'], ['专注阅读', 'F'], ['收起或展开页边栏', 'B'], ['撤销 / 重做', 'Ctrl Z / Ctrl Y'],
+        ['保存备注', 'Ctrl Enter'], ['取消选区或关闭菜单', 'Esc'], ['快捷键', '?']].map(([desc, key]) =>
+        <div className="row" key={key}>{desc}<span className="grow"/><kbd>{key}</kbd></div>)}
+    </div>
+    <p className="subtle">选中文字后按数字标注。按住 Ctrl 追加不相邻的片段，在底栏点片段可移除。点击重叠区域可分别编辑每条标注。</p>
+  </Dialog>
+}

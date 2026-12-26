@@ -1,0 +1,88 @@
+@scope (.mg-root) {
+  .auto-stop { font-size: 12px; white-space: nowrap; border-radius: 6px; color: var(--accent); background: var(--tint);
+    padding: 7px 9px; gap: 4px; margin-right: 8px }
+  .auto-stop:hover { box-shadow: inset 0 0 0 1px var(--accent) }
+  .auto-dialog p { line-height: 1.8 }
+  @container margin (max-width: 850px) {
+    .auto-stop span { display: none }
+    .auto-stop { margin-right: 0; padding: 5px }
+  }
+  @container margin (max-width: 510px) {
+    .bar:has(.auto-stop) .file-actions, .bar:has(.auto-stop) .bar-name { display: none }
+  }
+  .definition { position: absolute; z-index: 2; bottom: 51px; left: 50%; transform: translateX(-50%); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 4px 20px #14211e18;
+    padding: 3px 5px 3px 14px; width: max-content; max-width: min(560px, 95%); max-height: 60%; overflow: auto }
+  .definition .icon { width: 24px; height: 25px; min-height: 25px }
+  .definition .icon svg { width: 14px }
+  .gloss-line { gap: 11px; min-width: 0; font: 13px/1.5 var(--ui); min-height: 32px }
+  .gloss-line b { font: 590 17px/1.3 var(--serif); color: var(--accent) }
+  .gloss-line svg { color: var(--soft) }
+  .gloss-line[aria-expanded=true] svg { transform: rotate(180deg) }
+  .definition-detail { margin: 4px 9px 7px 0; padding-top: 9px; border-top: 1px solid var(--rule); display: grid; gap: 5px;
+    font: 14px/1.6 var(--ui); overflow-wrap: anywhere; max-width: min(420px,78cqw) }
+  .definition-detail [lang=en] { font: 16px/1.5 var(--serif); color: var(--ink) }
+  .definition-detail > .row { margin-top: 6px }
+  .group-filters { margin: 13px 0 0; gap: 10px; align-items: center }
+  .group-filters select, .wordbook-filters select { margin: 0; min-width: 0; padding: 6px 8px; font-size: 13px; background-color: var(--aside) }
+  .group-filters select:first-child { flex: 1.5 }
+  .group-filters select { flex: 1 }
+  .group-filters .link { padding-inline: 6px }
+  .batch-options { margin: 8px 0; gap: 12px; flex-wrap: wrap }
+  .book-row > input[type=checkbox] { margin-right: 7px; width: 16px; height: 16px }
+  .book-row .icon { height: 30px; min-height: 30px; width: 30px }
+  .book-row .icon svg { width: 16px; height: 16px }
+  .source-path { font-size: 12px; color: var(--accent); margin-bottom: 4px; line-height: 1.6; overflow-wrap: anywhere }
+  .import-source summary, .dict-help summary { cursor: pointer; color: var(--accent); font-size: 13px }
+  .import-source[open] summary { margin-bottom: 12px }
+  .dict-help { margin-top: 10px; line-height: 1.65 }
+  .dict-help summary { font-size: 12px; color: var(--soft) }
+  .dict-help p { margin-top: 8px }
+  .wordbook-tools, .wordbook-filters { gap: 15px; flex-wrap: wrap }
+  .wordbook-tools .search, .shelf-search .search { min-width: 130px }
+  .wordbook-filters { margin: 12px 0 15px }
+  .wordbook-filters .choice button { padding: 5px 12px }
+  .wordbook-filters select { width: auto }
+  .wordbook-filters .checkline { gap: 5px }
+  .wordbook .subtle { margin-block: 6px }
+  dialog.window[open]:has(.wordbook), .wordbook { display: flex; flex-direction: column }
+  .wordbook { min-height: 0 }
+  .wordbook > :not(.vocab-list) { flex: none }
+  .vocab-list { min-height: 130px; max-height: min(62dvh, 620px); overflow-y: auto; border-top: 1px solid var(--rule) }
+  .vocab-entry + .vocab-entry { border-top: 1px solid var(--rule) }
+  .vocab-heading { width: 100%; padding: 12px 5px; gap: 11px; text-align: left; justify-content: flex-start; white-space: normal }
+  .vocab-heading:hover { color: var(--accent) }
+  .vocab-heading:hover, .vocab-heading[aria-expanded=true] { background: var(--aside) }
+  .vocab-heading .lemma { max-width: 50%; font: 580 21px/1.45 var(--serif); letter-spacing: -.015em }
+  .vocab-heading svg { color: var(--faint); flex: none }
+  .vocab-heading[aria-expanded=true] svg { transform: rotate(90deg); color: var(--accent) }
+  .vocab-heading .gloss { color: var(--soft); font: 13px/1.6 var(--ui); flex-shrink: 4 }
+  .vocab-heading .meta { flex: none }
+  .vocab-list .more-words { margin: 15px }
+  .occurrences { padding: 0 21px 2px 29px; background: var(--aside) }
+  .occurrence { padding-block: 10px 15px }
+  .occurrence + .occurrence { border-top: 1px solid var(--rule) }
+  .own-gloss, .dictionary-hint { color: var(--soft); font: 13px/1.6 var(--ui); overflow-wrap: anywhere }
+  .dictionary-hint { padding-bottom: 10px; border-bottom: 1px solid var(--rule) }
+  .occurrence b { color: var(--accent); font: 570 17px/1.5 var(--serif) }
+  .example-sentence { font: 400 17px/1.6 var(--serif); margin: 4px 0 8px; overflow-wrap: anywhere }
+  .occurrence .source-path { color: var(--soft); margin-bottom: 10px }
+  .shelf-foot { gap: 16px }
+  @media (max-width: 610px) {
+    .shelf-search, .group-filters, .wordbook-filters, .wordbook-tools { gap: 8px }
+    .shelf-search { flex-wrap: wrap }
+    .shelf-search .search, .wordbook-tools .search { flex: 1 0 100%; order: -1 }
+    .wordbook-tools .link, .shelf-search .secondary { margin-right: auto }
+    .book-row { gap: 0 }
+    .shelf-foot { gap: 10px }
+    .wordbook-filters .choice button { padding-inline: 6px }
+    .wordbook .group-filters { flex-wrap: wrap }
+    .wordbook .group-filters select:first-child { flex-basis: 100% }
+    .vocab-heading { gap: 6px }
+    .vocab-heading .lemma { font-size: 18px }
+    .vocab-heading .gloss { font-size: 12px }
+    .vocab-heading .meta { font-size: 11px }
+    .occurrences { padding-inline: 15px }
+    .wordbook .modal-foot .row { flex-wrap: wrap }
+  }
+}

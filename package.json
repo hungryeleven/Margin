@@ -1,0 +1,76 @@
+{
+  "name": "dsh-margin",
+  "version": "0.2.0",
+  "description": "Margin · 英语阅读与页边伴读，先判断是否值得停下来。",
+  "license": "MIT",
+  "keywords": [
+    "dsh-plugin",
+    "english",
+    "annotation",
+    "reading"
+  ],
+  "type": "module",
+  "main": "./dist/host.js",
+  "exports": {
+    ".": "./dist/host.js",
+    "./client": "./dist/client.js",
+    "./tutor": "./dist/tutor.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/host.js",
+    "dist/client.js",
+    "dist/tutor.js",
+    "cordis.patch.yml",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0",
+    "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "test:dsh": "node scripts/test-dsh.mjs",
+    "test:upgrade": "node scripts/test-upgrade.mjs",
+    "test:time": "node scripts/test-time.mjs",
+    "test:desktop": "node scripts/test-desktop.mjs",
+    "test:live": "node scripts/test-live.mjs",
+    "screenshots": "node scripts/screenshots.mjs",
+    "schema": "node scripts/schema.mjs",
+    "pack:plugin": "npm run build && node scripts/pack.mjs",
+    "release": "npm run pack:plugin && node scripts/release.mjs",
+    "check": "npm run typecheck && npm test && npm run build",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@fontsource-variable/source-serif-4": "^5.2.0",
+    "@playwright/test": "1.66.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "0.28.2",
+    "lucide-react": "1.96.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "zod": "4.6.7"
+  }
+}

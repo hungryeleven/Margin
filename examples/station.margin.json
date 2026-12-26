@@ -1,0 +1,170 @@
+{
+  "reading": {
+    "position": 166,
+    "progress": 0.4,
+    "furthest": 1426,
+    "seconds": 0,
+    "mode": "extensive",
+    "goal": "我想弄清作者的主要观点，判断哪些细节可以略读。",
+    "assistance": "passive",
+    "selection": null,
+    "lastAnnotationId": "aea38bd4-f7de-4fc7-8e2c-4ac1202036ec"
+  },
+  "annotations": [
+    {
+      "id": "4b118c57-1501-4b2d-ad56-d6e694d07376",
+      "type": "phrase",
+      "anchor": {
+        "start": 215,
+        "end": 232,
+        "quote": "so … that",
+        "prefix": "sk, for example, a small brass bell was ",
+        "suffix": " the painted flowers had almost disappea",
+        "fragments": [
+          {
+            "start": 215,
+            "end": 217,
+            "quote": "so",
+            "prefix": "sk, for example, a small brass bell was ",
+            "suffix": " tarnished that the painted flowers had "
+          },
+          {
+            "start": 228,
+            "end": 232,
+            "quote": "that",
+            "prefix": "le, a small brass bell was so tarnished ",
+            "suffix": " the painted flowers had almost disappea"
+          }
+        ]
+      },
+      "note": "",
+      "interpretation": "",
+      "resolved": false,
+      "createdAt": "2026-12-24T09:54:33.935Z",
+      "updatedAt": "2026-12-24T09:54:33.935Z"
+    },
+    {
+      "id": "89f45788-d170-4dcd-a99f-fe826252832c",
+      "type": "word",
+      "anchor": {
+        "start": 218,
+        "end": 227,
+        "quote": "tarnished",
+        "prefix": " for example, a small brass bell was so ",
+        "suffix": " that the painted flowers had almost dis"
+      },
+      "note": "",
+      "interpretation": "",
+      "resolved": false,
+      "createdAt": "2026-12-24T09:54:34.135Z",
+      "updatedAt": "2026-12-24T09:54:34.135Z"
+    },
+    {
+      "id": "aea38bd4-f7de-4fc7-8e2c-4ac1202036ec",
+      "type": "sentence",
+      "anchor": {
+        "start": 166,
+        "end": 276,
+        "quote": "On the desk, for example, a small brass bell was so tarnished that the painted flowers had almost disappeared.",
+        "prefix": "ong since lost their original purpose.\n\n",
+        "suffix": " Nobody rang it to ask for a ticket. The"
+      },
+      "note": "",
+      "interpretation": "这句话在描写铃铛的外观，我不确定它是不是重点。",
+      "resolved": false,
+      "createdAt": "2026-12-24T09:54:34.275Z",
+      "updatedAt": "2026-12-24T09:54:34.398Z"
+    }
+  ],
+  "recentActions": [
+    {
+      "type": "create",
+      "annotationId": null,
+      "at": "2026-12-24T09:54:33.769Z"
+    },
+    {
+      "type": "annotate",
+      "annotationId": "4b118c57-1501-4b2d-ad56-d6e694d07376",
+      "at": "2026-12-24T09:54:33.935Z"
+    },
+    {
+      "type": "annotate",
+      "annotationId": "89f45788-d170-4dcd-a99f-fe826252832c",
+      "at": "2026-12-24T09:54:34.135Z"
+    },
+    {
+      "type": "annotate",
+      "annotationId": "aea38bd4-f7de-4fc7-8e2c-4ac1202036ec",
+      "at": "2026-12-24T09:54:34.275Z"
+    },
+    {
+      "type": "edit",
+      "annotationId": "aea38bd4-f7de-4fc7-8e2c-4ac1202036ec",
+      "at": "2026-12-24T09:54:34.398Z"
+    }
+  ],
+  "updatedAt": "2026-12-24T09:54:43.565Z",
+  "format": "margin",
+  "version": 2,
+  "article": {
+    "id": "2857c175-9fff-4b89-ae67-8e24e1b00439",
+    "title": "The Station at Low Water",
+    "text": "The last train left our town thirty years ago, but the station still opens every morning. Most of the objects inside it have long since lost their original purpose.\n\nOn the desk, for example, a small brass bell was so tarnished that the painted flowers had almost disappeared. Nobody rang it to ask for a ticket. The timetable by the door still promised a train to the coast at six minutes past eight.\n\nOne November morning I went there to meet Nora, who had kept the keys since the railway closed. I expected to find a small museum. Instead I found twelve people leaning over a map of the river, arguing about a blue pencil line.\n\nThe line showed where the water had reached during a storm the night before. Each visitor had walked a different stretch of the bank. One man had measured the depth of the water against his garden wall. A girl had taken a photograph of a gate that had been partly under water at dawn.\n\nThe town already had an electronic gauge near the bridge. It could report the height of the river every ten minutes. What it could not tell anyone was whether the path to the school was open or which cottages had lost their supply of clean water.\n\nAt first the residents had shared their observations by phone. The difficulty was that the people who most needed the information did not always know whom to call. A report could travel quickly through one family and stop at the front door of the next house.\n\nThen Nora began pinning the reports to the old timetable. People on their way to the shops could stop for a minute, check the map and add a detail of their own. They soon learned to put a time beside every mark. A dry path at nine might be a dangerous one by noon.\n\nBefore I left, a boy came in to ask when the station would close that evening. Nora told him to look at the light above the entrance. As long as the lamp was on, someone would be inside.\n\nOutside, the tide was low. I could see the old tracks ending in the grass, just beyond the platform. It occurred to me that the station was still doing one of its earliest jobs. It gave people who were going in different directions a place to exchange news.",
+    "createdAt": "2026-12-24T09:54:33.769Z",
+    "revisionOf": null
+  },
+  "feedback": [
+    {
+      "id": "84e004ef-0d6a-49a5-a66d-6f96b7ce70be",
+      "anchor": {
+        "start": 166,
+        "end": 276,
+        "quote": "On the desk, for example, a small brass bell was so tarnished that the painted flowers had almost disappeared.",
+        "prefix": "ong since lost their original purpose.\n\n",
+        "suffix": " Nobody rang it to ask for a ticket. The"
+      },
+      "annotationId": "aea38bd4-f7de-4fc7-8e2c-4ac1202036ec",
+      "parentId": null,
+      "kind": "hint",
+      "decision": "skip",
+      "question": "我刚才标红的这句话有必要弄懂吗？",
+      "message": "这句可以略读，不必逐词弄懂。理由在句首的 \"for example\"：它是给上一句 \"objects ... have long since lost their original purpose\" 举的例子，紧接着的 \"Nobody rang it to ask for a ticket\" 也在举同一个例子。你只需记住一个画面就够了：铜铃氧化发暗、漆花快看不清了——正是\"失去原本用途\"的样子。抓主旨时看段首那句，比抠 \"tarnished\" 划算。",
+      "source": "tool",
+      "createdAt": "2026-12-24T09:54:37.302Z"
+    },
+    {
+      "id": "d194122a-1bfb-4906-91ca-9994068162cf",
+      "anchor": {
+        "start": 215,
+        "end": 232,
+        "quote": "so … that",
+        "prefix": "sk, for example, a small brass bell was ",
+        "suffix": " the painted flowers had almost disappea",
+        "fragments": [
+          {
+            "start": 215,
+            "end": 217,
+            "quote": "so",
+            "prefix": "sk, for example, a small brass bell was ",
+            "suffix": " tarnished that the painted flowers had "
+          },
+          {
+            "start": 228,
+            "end": 232,
+            "quote": "that",
+            "prefix": "le, a small brass bell was so tarnished ",
+            "suffix": " the painted flowers had almost disappea"
+          }
+        ]
+      },
+      "annotationId": "4b118c57-1501-4b2d-ad56-d6e694d07376",
+      "parentId": "84e004ef-0d6a-49a5-a66d-6f96b7ce70be",
+      "kind": "hint",
+      "decision": "infer",
+      "question": "我把句子里的两个词联合标成了搭配。它们是什么关系？请给我一条线索，先别翻译。",
+      "message": "这两个词不是并列，而是一前一后咬合的一对：前面那个 so 挂在被强调的词（讲氧化程度）前面，后面的 that 引出结果。线索——试着把 that 后面那一半先遮住，只看前半：你会觉得话没说完、在等下文；再想想如果换成普通的\"很……，所以……\"，两句之间的因果方向是谁指向谁。这样你就能自己判断：that 之后是 so 造成的后果，而不是另起一件新事。",
+      "source": "tool",
+      "createdAt": "2026-12-24T09:54:41.480Z"
+    }
+  ]
+}
