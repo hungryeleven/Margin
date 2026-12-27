@@ -16,6 +16,8 @@ export const askSchema = z.strictObject({
   questionId: idSchema.nullable().optional(),
 })
 export type Ask = z.infer<typeof askSchema>
+/** A definition from the optional offline word list; the starter glossary never produces one. */
+export type OfflineDefinition = { word: string; phonetic: string; pos: string; translation: string; source: 'ecdict' }
 export type AgentStatus = {
   busy: boolean
   error: string | null
@@ -39,4 +41,6 @@ export interface ReaderPort {
   state?(id: string, feedbackVersion: number): Promise<AgentStatus>
   cancel?(id: string): Promise<void>
   unlink?(id: string, revision: number): Promise<number>
+  /** Exact headword lookups in the offline list, aligned with `words`. Absent when no list is available. */
+  define?(words: string[], signal?: AbortSignal): Promise<(OfflineDefinition | null)[]>
 }

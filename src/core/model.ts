@@ -8,8 +8,15 @@ export type Kind = typeof kinds[number]
 export const labels: Record<Kind, string> = {
   word: '生词', sentence: '难句', key: '关键句', phrase: '搭配', doubt: '存疑', note: '备注',
 }
-export const modes = ['extensive', 'intensive', 'exam', 'training', 'review'] as const
-export const modeLabels = { extensive: '泛读', intensive: '精读', exam: '考试', training: '训练', review: '复盘' }
+export const modes = ['extensive', 'intensive'] as const
+export type ReadingMode = typeof modes[number]
+export const modeLabels = { extensive: '泛读', intensive: '精读' }
+// Preserve the original v4 field through saves and export until the reader
+// explicitly chooses a reading style. Task permissions never depend on it.
+const storedModes = [...modes, 'exam', 'training', 'review'] as const
+export function readingMode(stored: Reading['mode']): ReadingMode {
+  return stored === 'intensive' ? 'intensive' : 'extensive'
+}
 export const decisions = ['skip', 'tone', 'infer', 'focus', 'reply'] as const
 export const decisionLabels = { skip: '可以略过', tone: '抓住语气', infer: '试着推断', focus: '值得细读', reply: '伴读提示' }
 export const maxChars = 500_000
@@ -85,7 +92,7 @@ export const reviewSchema = z.strictObject({
 const legacyReader = z.strictObject({
   reading: z.strictObject({
     position: offset, progress: z.number().min(0).max(1), furthest: offset,
-    seconds: z.int().min(0), mode: z.enum(modes), goal: z.string().max(600),
+    seconds: z.int().min(0), mode: z.enum(storedModes), goal: z.string().max(600),
     assistance: z.enum(['passive', 'silent']), selection: anchorSchema.nullable(),
     lastAnnotationId: idSchema.nullable(),
   }),

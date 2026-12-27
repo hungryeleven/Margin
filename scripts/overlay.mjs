@@ -17,7 +17,10 @@ export async function overlay(file, plugin, options = {}) {
     yaml += '\n- id: session-title-llm\n  disabled: true\n'
     yaml += '- insert:\n    - id: margin-acceptance-observer\n      name: ' + ref('tests/dsh/observe.js') + '\n'
     if (options.test === 'fixture') {
-      yaml += '    - id: margin-test-stream\n      name: ' + ref('tests/dsh/fixture.js') + '\n'
+      // Pin the default model to the local fixture adapter before it loads: a
+      // direct request must never reach a real provider from an isolated test.
+      yaml += '- id: agent-default-model\n  config:\n    provider: margin-fixture\n    model: sample\n'
+      yaml += '- insert:\n    - id: margin-test-stream\n      name: ' + ref('tests/dsh/fixture.js') + '\n'
     }
     if (options.test === 'live') yaml += '- id: llm-retry\n  disabled: true\n'
   }

@@ -1,17 +1,14 @@
 import { hasKind, kindsOf } from '../core/marks.ts'
 import { z } from 'zod'
-import { decisions, labels, modeLabels, recent, type Feedback, type Mark, type ReadingFile, type Task } from '../core/model.ts'
+import { decisions, labels, modeLabels, readingMode, recent, type Feedback, type Mark, type ReadingFile, type Task } from '../core/model.ts'
 import { currentQuestion } from '../core/questions.ts'
 import { problem } from './review.ts'
-import { anchorAt, intersects, matches, paragraphAt, paragraphs, partsOf, sameLocation, type Anchor } from '../core/text.ts'
+import { anchorAt, intersects, matches, paragraphAt, paragraphs, partsOf, sameLocation, uniqueQuoteStart, type Anchor } from '../core/text.ts'
 import type { Target } from '../core/port.ts'
 
-const strategies = {
-  extensive: '保留阅读节奏。例子或修饰语能跳过就跳过，除非牵涉主旨。',
-  intensive: '先说明逻辑作用，再按需要拆分主干、修饰和指代。',
-  exam: '依据阅读目标和证据判断是否影响解题，不透露答案。',
-  training: '优先给一条线索让学生猜测，确认尝试后再解释。',
-  review: '从已标注的证据指出一种可改善的习惯，给下一次阅读一个小任务。',
+export const strategies = {
+  extensive: '先判断这个疑问是否影响主旨、关键条件或当前题的证据。不影响就建议略过，否则只指出一处能读下去的线索。遇到并列，先看是否改变作者表达的条件关系，无需逐项拆句。',
+  intensive: '对照读者写下的理解，指出一处最值得检查的逻辑、搭配或指代。没有个人理解时不要代写。遇到多个并列连词，请读者分别找出每个连词左右连接的成分，再核对层次。',
 }
 const sliceText = (s: string, n = 600) => s.length > n ? s.slice(0, n) + '…' : s
 function linked(anchor: Anchor) {
@@ -68,8 +65,7 @@ export function targetOf(doc: ReadingFile, requested: z.infer<typeof description
     }
     const withinBase = start >= 0
     if (!withinBase && paragraph === undefined && target === 'focus') {
-      const full = text.indexOf(quote)
-      if (full >= 0 && text.indexOf(quote, full + 1) === -1) start = full
+      start = uniqueQuoteStart(text, quote)
     }
     if (start < 0) throw Error('引文不存在或重复，请提供包含上下文的唯一原句、段落或标注 ID。')
     return {
@@ -109,13 +105,15 @@ function replyContext(feedback: Feedback[], parentId: string | null) {
 }
 
 /** Do not put any article bytes into a system prompt. Return data only on request. */
-export function readingContext(doc: ReadingFile, options: z.infer<typeof readSchema>, pinned?: Target, task: Task | null = doc.task) {
+export function readingContext(doc: ReadingFile, options: z.infer<typeof readSchema>, pinned?: Target, task: Task | null = doc.task,
+  plan: Pick<ReadingFile['reading'], 'mode' | 'goal'> = doc.reading) {
   const { article, reading, annotations } = doc, start = options.start ?? 0
   const { text } = article
   const current = currentQuestion(task)
+  const mode = readingMode(plan.mode)
   const base = {
     articleId: article.id, title: article.title, length: text.length, unit: 'UTF-16, [start,end)',
-    task: { mode: modeLabels[reading.mode], strategy: strategies[reading.mode], goal: reading.goal },
+    task: { mode: modeLabels[mode], strategy: strategies[mode], goal: plan.goal },
     progress: { position: reading.position, furthest: reading.furthest, percent: Math.round(reading.progress * 100), seconds: reading.seconds },
     annotationCount: annotations.length,
     practice: current && task ? {

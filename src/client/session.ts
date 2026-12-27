@@ -15,6 +15,12 @@ export function remember(key: string, value: string) {
   try { localStorage.setItem('margin.v1.' + key, value) } catch { /* preferences are optional */ }
 }
 
+export type LinkDirection = 'archive' | 'restore'
+const linkKeys = { archive: 'linkArchive', restore: 'linkRestore' }
+/** Archiving and restoring remember their session-link choice separately. Absent means off. */
+export function linkPreference(direction: LinkDirection) { return preference(linkKeys[direction]) === 'on' }
+export function rememberLink(direction: LinkDirection, value: boolean) { remember(linkKeys[direction], value ? 'on' : 'off') }
+
 type SessionView = {
   doc: ReadingFile
   dirty: boolean

@@ -204,3 +204,84 @@ test('wide layout preserves actual word position and wrapping', async ({ page })
   await page.getByRole('menuitemradio', { name: '任务阅读' }).click()
   expect(await sample()).toEqual(before)
 })
+
+for (const width of [1680, 1280, 2560, 430]) test('centered reading and stable line ends at ' + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 850 })
+  await page.goto(html)
+  await action(page, '书库').click()
+  await action(page, '添加逐题练习').click()
+  await page.evaluate(() => document.fonts.ready)
+  const view = root(page)
+  const toggle = (label: string) => action(page, label).click()
+  if (width === 430) await toggle('显示题目栏')
+  await toggle('第 47 题')
+  await toggle('选择 C')
+  await toggle('隐藏页边栏')
+  const line = view.locator('[data-line="2"]')
+  const offset = await line.evaluate(el => {
+    const area = el.closest('.reading-area')!
+    area.scrollTop += el.getBoundingClientRect().top - area.getBoundingClientRect().top - 60
+    return Number(el.getAttribute('data-start')) + el.textContent!.search(/[a-zA-Z]{4}/) + 1
+  })
+  await expect(view.locator('.percent')).not.toHaveText('0%')
+  await doubleWord(page, offset)
+  const sample = () => line.evaluate(async el => {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    const sheet = el.closest('.sheet')!.getBoundingClientRect()
+    const reader = el.closest('.reader')!.getBoundingClientRect()
+    const range = new Range()
+    range.selectNodeContents(el)
+    const held = Array.from(CSS.highlights.get('margin-held') ?? [])[0] as Range
+    const { x, y } = held.getBoundingClientRect()
+    return { x, y, word: held.toString(), scroll: el.closest('.reading-area')!.scrollTop,
+      center: sheet.x + sheet.width / 2 - reader.x - reader.width / 2,
+      ends: Array.from(range.getClientRects(), r => [r.right, r.bottom]) }
+  })
+  const start = await sample()
+  expect(start.word.length).toBeGreaterThan(0)
+  expect(start.ends.length).toBeGreaterThan(1)
+  await toggle('显示页边栏')
+  expect(await sample()).toEqual(start)
+  expect(Math.abs(start.center)).toBeLessThanOrEqual(0.5)
+  const paper = (await view.locator('.sheet').boundingBox())!
+  if (width === 430) {
+    const panel = (await view.locator('.rail').boundingBox())!
+    expect(panel.y).toBeGreaterThan(start.y + 24)
+    expect(panel.width).toBe(width)
+    await view.locator('.rail-head button').filter({hasText:'标注'}).click()
+    expect(await sample()).toEqual(start)
+    await toggle('显示题目栏')
+  } else {
+    const left = (await view.locator('.independent').boundingBox())!
+    const right = (await view.locator('.rail:not(.independent)').boundingBox())!
+    expect(left.x + left.width).toBeLessThan(paper.x)
+    expect(right.x).toBeGreaterThan(paper.x + paper.width)
+  }
+  if (process.env.MARGIN_LAYOUT_SHOTS) await page.screenshot({ path: '.work/p0-layout/' + width + '.png' })
+  for (const key of ['f', 'f']) {
+    await page.keyboard.press(key)
+    expect(await sample()).toEqual(start)
+  }
+  await expect(action(page, '第 47 题')).toHaveAttribute('aria-current', 'step')
+  await expect(action(page, '选择 C')).toHaveAttribute('aria-pressed', 'true')
+  await toggle('隐藏题目栏')
+  expect(await sample()).toEqual(start)
+  if (width !== 430) {
+    await toggle('隐藏页边栏')
+    expect(await sample()).toEqual(start)
+  }
+  await toggle('显示题目栏')
+  expect(await sample()).toEqual(start)
+  await expect(action(page, '选择 C')).toHaveAttribute('aria-pressed', 'true')
+  if (width === 430) {
+    await toggle('收起页边栏')
+    await view.locator('.reading-area').evaluate(area => { area.scrollTop -= 450 })
+    const lower = await sample()
+    await toggle('显示题目栏')
+    const drawer = (await view.locator('.rail').boundingBox())!
+    expect(drawer.y + drawer.height).toBeLessThan(lower.y)
+    expect(await sample()).toEqual(lower)
+    await toggle('收起页边栏')
+    expect(await sample()).toEqual(lower)
+  }
+})

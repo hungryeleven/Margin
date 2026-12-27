@@ -131,21 +131,28 @@ test('backward cross-paragraph held ranges survive a reload and can be extended'
   await paste(page, 'Two places', text)
   const repeat = text.lastIndexOf('took')
   await doubleWord(page, repeat + 1)
-  await appendDrag(page, 4, 8, true)
-  const pending = await exportFile(page)
-  expect(pending.reading.selection.fragments.map((p: { start: number }) => p.start)).toEqual([4, repeat])
-  await expect.poll(() => page.evaluate(async () => {
+  const stored = () => page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>(ok => { const r = indexedDB.open('margin-reader'); r.onsuccess = () => ok(r.result) })
     const docs = await new Promise<any[]>(ok => { const r = db.transaction('articles').objectStore('articles').getAll(); r.onsuccess = () => ok(r.result) })
     db.close()
-    return docs.find(d => d.file.article.title === 'Two places')?.file.reading.selection?.fragments.length
-  })).toBe(2)
+    const selection = docs.find(d => d.file.article.title === 'Two places')?.file.reading.selection
+    return { start: selection?.start, ranges: selection?.fragments?.map(({ start, end }: { start: number; end: number }) => [start, end]) }
+  })
+  await expect.poll(stored).toEqual({ start: repeat, ranges: undefined })
+  await appendDrag(page, 4, 8, true)
+  const pending = await exportFile(page)
+  expect(pending.reading.selection.fragments.map((p: { start: number }) => p.start)).toEqual([4, repeat])
+  const expected = { start: 4, ranges: [[4, 8], [repeat, repeat + 4]] }
+  await expect.poll(stored).toEqual(expected)
   await page.reload()
   await expect(picked(page)).toHaveText(['took', 'took'])
   expect(await held(page)).toEqual(['took', 'took'])
+  expect(await stored()).toEqual(expected)
   await doubleWord(page, text.indexOf('road') + 1, true)
   await page.keyboard.press('3')
   await expect(root(page).locator('mark.key')).toHaveText(['took', 'took', 'road'])
+  expect((await exportFile(page)).annotations[0].anchor.fragments.map((p: { start: number }) => p.start))
+    .toEqual([4, repeat, text.indexOf('road')])
 })
 
 test('the real two-turn backup stays anchored offline and expands without modifying either reply', async ({ page }) => {
@@ -167,6 +174,19 @@ test('the real two-turn backup stays anchored offline and expands without modify
     await expect(row.locator('.advice')).toHaveText(note.message)
     await row.getByRole('button', { name: '收起详解' }).click()
   }
+  expect((await exportFile(page)).feedback).toEqual(saved.feedback)
+})
+
+test('long replies without sentence breaks stay folded until explicitly opened', async ({ page }) => {
+  const saved = JSON.parse(await readFile('examples/station.margin.json', 'utf8'))
+  const note = saved.feedback.at(-1)
+  note.message = '请先对照并列结构左右两边的成分'.repeat(10)
+  await loadFile(page, 'long.margin.json', JSON.stringify(saved), true)
+  await action(page, '查看第 2 段伴读批注').click()
+  const row = root(page).locator('.entry.reply').first()
+  await expect(row.locator('.advice')).toHaveText('长回复已保存，请展开查看。')
+  await row.getByRole('button', { name: '展开原答' }).click()
+  await expect(row.locator('.advice')).toHaveText(note.message)
   expect((await exportFile(page)).feedback).toEqual(saved.feedback)
 })
 

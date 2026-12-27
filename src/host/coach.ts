@@ -6,9 +6,10 @@ import { examLocked } from '../core/questions.ts'
 import { automaticPrompt, grantDuration, maxRounds, maySuggest, wordBatch } from '../core/suggestions.ts'
 import { studyBatch, autoQuestion, vocabularyPrompt, vocabularyQuestion } from '../core/wordReview.ts'
 import { sameLocation } from '../core/text.ts'
-import { headword } from '../core/dictionary.ts'
 import { ReviewMaterial, reviewPrompt } from './review.ts'
 import { checkTarget, locateSchema, noteSchema, readingContext, readSchema, targetOf } from './context.ts'
+import { directPacket, type DirectPacket } from './directContext.ts'
+import type { DirectOutcome } from './direct.ts'
 
 export interface Sessions {
   create(title: string): Promise<string>
@@ -20,6 +21,10 @@ export interface Sessions {
   withdraw?(sessionId: string, requestId: string): Promise<boolean>
   cancel(sessionId: string): void
 }
+
+/** One session-less request to the current DSH model. Never retries. */
+export type DirectRunner = (packet: DirectPacket, signal: AbortSignal) => Promise<DirectOutcome>
+const directTimeoutMs = 120_000
 
 type Active = {
   request: Ask
@@ -35,8 +40,11 @@ type Active = {
   cancelled: boolean
   started: number
   task?: Stored['file']['task']
+  plan?: Pick<Stored['file']['reading'], 'mode' | 'goal'>
   review?: ReviewMaterial
   words?: ReturnType<typeof wordBatch>['words']
+  direct?: true
+  controller?: AbortController
 }
 type Grant = { token: string; left: number; expires: number; excluded: Set<string>; sent: Set<string> }
 type Movement = { token: string; offset: number; time: number }
@@ -51,15 +59,18 @@ function permitted(record: Stored, sessionId?: string) {
 export class Coach {
   private readonly storage: Storage
   private readonly sessions: Sessions
+  /** Present only when the host exposes the current model without a conversation. */
+  direct: DirectRunner | null
   private readonly links = new Map<string, string>()
   private readonly pending = new Map<string, Active>()
   private readonly grants = new Map<string, Grant>()
   private readonly errors = new Map<string, string>()
   private readonly moves = new Map<string, Movement>()
 
-  constructor(storage: Storage, sessions: Sessions) {
+  constructor(storage: Storage, sessions: Sessions, direct: DirectRunner | null = null) {
     this.storage = storage
     this.sessions = sessions
+    this.direct = direct
   }
 
   private async load(id: string) { return requireRecord((await this.storage.read(id))?.record) }
@@ -123,8 +134,7 @@ export class Coach {
     if (!grant || grant.token !== automatic.token || !grant.left || grant.expires <= Date.now() || review) {
       throw Error('本篇智能伴读未开启、已过期或次数已用完。')
     }
-    const { words, target } = wordBatch(record.file, automatic.ids)
-    const keys = words.map(w => headword(w.word))
+    const { words, target, keys } = wordBatch(record.file, automatic.ids)
     if (words.some(w => grant.excluded.has(w.id)) || keys.some(key => grant.sent.has(key)) ||
         new Set(keys).size !== keys.length) throw Error('仅允许为新标记且未发送的生词获取建议。')
     // Reserve before any await. Never retry automatically after an uncertain
@@ -169,8 +179,17 @@ export class Coach {
       this.reserve(active, record)
       checkTarget(record.file, request.target)
       active.task = record.file.task
+      const { mode, goal } = record.file.reading
+      active.plan = { mode, goal }
       if (request.review) active.review = new ReviewMaterial(record.file, request.review)
       signal.throwIfAborted()
+      // Plain questions, inline or in the companion column and follow-ups on a
+      // saved answer, go to one session-less request. Reviews, concentrated
+      // word study and automatic suggestions need the tools of a conversation.
+      if (this.direct && !request.review && !request.vocabularyIds && !request.automatic) {
+        await this.askDirect(id, active, record, signal)
+        return null
+      }
       let sid = record.sessionId
       if (sid) {
         if (await this.boundId(sid) !== id) throw Error('会话绑定冲突。')
@@ -219,6 +238,68 @@ export class Coach {
     }
   }
 
+  /** Builds the request from the snapshot taken by ask(). A packet that does
+   * not fit is refused before anything is sent, with the pending slot freed. */
+  private async askDirect(id: string, active: Active, record: Stored, signal: AbortSignal) {
+    const packet = directPacket(record.file, active.request)
+    if ('error' in packet) throw Error(packet.error)
+    if (active.cancelled) throw Error('已取消提问。')
+    signal.throwIfAborted()
+    // The stream outlives the RPC, which has its own short timeout: it gets a
+    // private controller and never the RPC signal.
+    const controller = new AbortController()
+    active.direct = true
+    active.controller = controller
+    const timer = setTimeout(() => {
+      if (this.pending.get(id) !== active) return
+      this.cancel(id)
+      this.errors.set(id, '等待回答超过 2 分钟，已停止。请求可能已发送，未写入。')
+    }, directTimeoutMs)
+    controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+    timer.unref?.()
+    void this.runDirect(id, active, packet, controller).finally(() => clearTimeout(timer))
+  }
+
+  private async runDirect(id: string, active: Active, packet: DirectPacket, controller: AbortController) {
+    const unset = { calls: 0, firstTextMs: null, usage: null, cacheEvents: null }
+    let outcome: DirectOutcome
+    try {
+      outcome = await this.direct!(packet, controller.signal)
+    } catch {
+      outcome = { ok: false, stage: 'stream', error: '回答未能完成。已发送但未完成，未写入。', metrics: unset, sent: true }
+    }
+    // A cancelled, timed-out or superseded round never writes, whatever arrives late.
+    if (this.pending.get(id) !== active || active.cancelled) return
+    try {
+      if (!outcome.ok) {
+        this.errors.set(id, outcome.error)
+      } else if (!outcome.text.trim()) {
+        this.errors.set(id, '模型没有返回文字。已发送但未完成，未写入。')
+      } else {
+        // Say precisely why when the reader or the target changed meanwhile.
+        const latest = await this.load(id)
+        permitted(latest)
+        checkTarget(latest.file, active.request.target)
+        await this.writeDirect(id, active, outcome.text)
+      }
+    } catch (error) {
+      this.errors.set(id, error instanceof Error && !('code' in error) ? error.message : '批注未能保存。请检查存储空间和静默设置后再问。')
+    } finally { if (this.pending.get(id) === active) this.pending.delete(id) }
+  }
+
+  private writeDirect(id: string, active: Active, text: string) {
+    const request = active.request
+    return this.write(id, '', { decision: 'reply', kind: 'comment', message: text }, active, 'assistant', undefined, current => {
+      // Inside the same transaction: only the live round writes, onto a target
+      // and a current question that are still valid, with the latest permissions.
+      if (active !== this.pending.get(id)) throw Error('此次提问已结束。')
+      checkTarget(current.file, request.target)
+      if (request.questionId !== undefined && request.questionId !== (current.file.task?.currentId ?? null)) {
+        throw Error('当前题目已切换，请重新确认。')
+      }
+    })
+  }
+
   // A queue receipt does not identify the running turn. Only a matching user event does.
   userMessage(sid: string, rpcId?: string) {
     const id = this.links.get(sid)
@@ -244,7 +325,7 @@ export class Coach {
       case 'margin_read': {
         const options = readSchema.parse(args)
         if (active?.review) return active.review.read(options)
-        const data = readingContext(record.file, options, pinned, active?.task)
+        const data = readingContext(record.file, options, pinned, active?.task, active?.plan)
         return active?.words ? { ...data, newWords: active.words } : data
       }
       case 'margin_note': {
@@ -291,13 +372,14 @@ export class Coach {
   }
 
   private async write(id: string, sid: string, data: z.infer<typeof noteSchema>, active: Active | undefined,
-    source: Feedback['source'], signal?: AbortSignal) {
+    source: Feedback['source'], signal?: AbortSignal, guard?: (current: Stored) => void) {
     const feedbackId = uid()
     await this.storage.transaction(id, old => {
       signal?.throwIfAborted()
       const current = requireRecord(old)
       permitted(current, sid)
       if (active?.cancelled) throw Error('此次提问已取消。')
+      guard?.(current)
       if (active?.words) {
         if (active.wrote || (active.request.automatic && !maySuggest(current.file))) throw Error('本批建议已结束。')
         const batch = active.request.vocabularyIds ? studyBatch(current.file, active.request.vocabularyIds)
@@ -355,7 +437,11 @@ export class Coach {
     const active = this.pending.get(id)
     if (active && !active.cancelled) {
       active.cancelled = true
-      if (active.sessionId) void this.stopTurn(active)
+      if (active.direct) {
+        // No conversation API is involved: stop the stream and free the article.
+        active.controller?.abort()
+        this.pending.delete(id)
+      } else if (active.sessionId) void this.stopTurn(active)
       else this.pending.delete(id)
     }
   }
@@ -413,9 +499,10 @@ export class Coach {
     const active = this.pending.get(id)
     if (active && Date.now() - active.started > 180_000) {
       if (!active.cancelled) this.cancel(id)
+      // A direct round has no conversation to disconnect; its own timeout ends it.
       if (active.sessionId) await this.disconnect(id, active.sessionId)
       if (this.pending.get(id) === active) this.pending.delete(id)
-      this.errors.set(id, '等待超过 3 分钟，已请求取消。稍后可在 DSH 会话核对结果。')
+      this.errors.set(id, active.direct ? '等待超过 3 分钟，已停止。本次回答未写入，可以重问。' : '等待超过 3 分钟，已请求取消。稍后可在 DSH 会话核对结果。')
     }
     const state: AgentStatus = { busy: this.pending.has(id), error: this.errors.get(id) ?? null }
     const { feedbackVersion, file } = await this.load(id)

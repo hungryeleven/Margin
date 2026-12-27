@@ -90,7 +90,7 @@ export function Inline({ thread, area, lines, busy, error, send, close, cancel, 
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
           }}/>
         <div className="row">
-          <span className="meta">{busy ? '上一轮还未结束，请稍后发送' : 'DSH · Enter 发送，Esc 收起'}</span><span className="grow"/>
+          <span className="meta">{busy ? '上一轮还未结束，请稍后发送' : 'Enter 发送并使用 DSH 额度 · 不支持直连时使用本篇会话 · Esc 收起'}</span><span className="grow"/>
           <IconButton icon={ArrowUp} type="submit" label="发送原位问题" className="send" disabled={busy || !draft.trim()}/>
         </div>
       </div>

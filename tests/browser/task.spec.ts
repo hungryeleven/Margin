@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { action, doubleWord, drag, exportFile, loadFile, root, title } from './actions.ts'
+import { createFile, now, uid } from '../../src/core/model.ts'
 
 const url = pathToFileURL(resolve(process.env.MARGIN_HTML || 'dist/Margin.html')).href
 const article = 'What the Repair Table Could Not Count'
@@ -32,10 +33,47 @@ test.beforeEach(async ({ page }) => {
   await page.evaluate(() => document.fonts.ready)
 })
 
+test('existing reading modes use extensive hints until explicitly chosen, keeping previous reviews', async ({ page }) => {
+  const old = createFile('The gate', 'It was a narrow gate.', 'exam')
+  old.completion = { finishedAt: now(), self: '我写下的总结' }
+  old.reviews.push({ id: uid(), kind: 'personal', createdAt: now(), self: '先前的理解', message: '先前的建议',
+    coverage: 'complete', source: 'tool', seconds: 32, progress: .6 })
+  await loadFile(page, 'gate.json', JSON.stringify(old), true)
+  const mode = root(page).locator('.headline .mode')
+  const choices = page.getByRole('group', { name: '阅读方式' })
+  await expect(mode).toHaveText('泛读')
+  await mode.click()
+  await expect(choices.getByRole('button')).toHaveText([/泛读/, /精读/])
+  await expect(choices).toContainText('保留旧设置')
+  await page.getByLabel('这次想读懂什么？').fill('找出关键条件')
+  await action(page, '保存设置').click()
+  await settle(page)
+  await page.reload()
+  expect((await exportFile(page)).reading).toMatchObject({ mode: 'exam', goal: '找出关键条件' })
+  await mode.click()
+  await choices.getByRole('button', { name: '精读' }).click()
+  await action(page, '取消').click()
+  expect((await exportFile(page)).reading.mode).toBe('exam')
+  for (const [label, value] of [['泛读', 'extensive'], ['精读', 'intensive']]) {
+    await mode.click()
+    await choices.getByRole('button', { name: label }).click()
+    await action(page, '保存设置').click()
+    const saved = await exportFile(page)
+    expect(saved.reading.mode).toBe(value)
+    expect(saved.task).toBeNull()
+    expect(saved.reviews).toEqual(old.reviews)
+    expect(saved.completion).toEqual(old.completion)
+    await expect(mode).toHaveText(label)
+  }
+})
+
 test('paste, check, correct, add, remove, strict protection and explicit submit', async ({ page }) => {
   await action(page, '导入文章').click()
   await page.getByLabel('文章标题').fill(article)
   await page.getByLabel('英文正文').fill(body)
+  const reading = page.getByRole('group', { name: '阅读方式' })
+  await reading.getByRole('button', { name: '精读' }).click()
+  if (process.env.MARGIN_MODE_SHOTS) await page.locator('dialog').screenshot({path: '.work/p1-mode/import.png'})
   await action(page, '附上练习题').click()
   await page.getByLabel('粘贴题目').fill(questions)
   await action(page, '导入并打开').click()
@@ -51,11 +89,19 @@ test('paste, check, correct, add, remove, strict protection and explicit submit'
   await action(page, '添加选项').click()
   for (const label of 'ABCD') await page.getByLabel('选项 ' + label, { exact: true }).fill('Idea ' + label)
   await action(page, '严格考试').click()
+  await expect(reading.getByRole('button', { name: '精读' })).toHaveAttribute('aria-pressed', 'true')
   await action(page, '导入并打开').click()
   await expect(action(page, '第 51 题')).toBeVisible()
   await action(page, '第 50 题').click()
   await expect(root(page).locator('.task-stem')).toContainText('updated board')
   await action(page, '选择 C').click()
+  await action(page, '精读').click()
+  await expect(root(page).locator('.task-status')).toContainText('严格考试进行中')
+  await reading.getByRole('button', { name: '泛读' }).click()
+  if (process.env.MARGIN_MODE_SHOTS) await page.locator('dialog').screenshot({path: '.work/p1-mode/strict.png'})
+  await action(page, '保存设置').click()
+  await expect(action(page, '泛读')).toBeVisible()
+  await expect(action(page, '第 50 题')).toHaveAttribute('aria-current', 'step')
   await action(page, '编辑练习题').click()
   await expect(action(page, '日常训练')).toBeDisabled()
   await action(page, '检查下一题').click()
@@ -66,7 +112,7 @@ test('paste, check, correct, add, remove, strict protection and explicit submit'
   await expect(action(page, '选择 C')).toHaveAttribute('aria-pressed', 'true')
   await tab(page, '伴读').click()
   await expect(root(page).getByText('正在严格考试')).toBeVisible()
-  await action(page, '回到当前题目').click()
+  await expect(action(page, '选择 C')).toBeVisible()
   await doubleWord(page, body.indexOf('Saturday') + 2)
   await page.keyboard.press('q')
   await expect(root(page).locator('.toast')).toContainText('严格考试')
@@ -92,6 +138,7 @@ test('paste, check, correct, add, remove, strict protection and explicit submit'
   const doc = await exportFile(page)
   expect(doc.completion.finishedAt).toBeNull()
   expect(doc.task.submittedAt).toBeTruthy()
+  expect(doc.reading.mode).toBe('extensive')
   expect(doc.task.questions[4].answer).toBe('C')
 })
 
@@ -107,7 +154,16 @@ test('multiple and joint evidence, pinned tabs, non-sequential switching, visit,
   await expect(root(page).locator('.evidence-group')).toHaveCount(2)
   await expect(root(page).locator('.evidence-part')).toHaveCount(3)
   await action(page, '选择 B').click()
+  const before = await exportFile(page)
+  await action(page, '泛读').click()
+  await page.getByRole('group', { name: '阅读方式' }).getByRole('button', { name: '精读' }).click()
+  await action(page, '保存设置').click()
+  const changed = await exportFile(page)
+  expect(changed.reading.mode).toBe('intensive')
+  expect(changed.task).toEqual(before.task)
   await action(page, '标记存疑').click()
+  await page.setViewportSize({ width: 980, height: 920 })
+  await action(page, '显示题目栏').click()
   await tab(page, '标注').click()
   await expect(root(page).locator('.pinned-task .stem')).toContainText('trouble Chen?')
   await tab(page, '伴读').click()
@@ -116,6 +172,8 @@ test('multiple and joint evidence, pinned tabs, non-sequential switching, visit,
   await expect(root(page).locator('.pinned-task .stem')).toHaveCount(0)
   await action(page, '展开题干').click()
   await tab(page, '题目').click()
+  await page.setViewportSize({ width: 1360, height: 920 })
+  await expect(root(page).locator('.independent')).toBeVisible()
   await area(page).evaluate(el => { el.scrollTop = 586 })
   await expect.poll(() => pos(page)).toBe(586)
   await action(page, '下一题').click()

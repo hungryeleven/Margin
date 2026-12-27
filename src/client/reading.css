@@ -10,6 +10,11 @@
   .bar { padding-left: max(30px, var(--dsh-frame-leading-clearance, 0px)) }
   .layout-button { gap: 6px }
   .layout-button.selected { color: var(--accent) }
+  .reading-choice > b { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 500 }
+  .reading-choice .choice button { flex-direction: column; gap: 0; white-space: normal; padding: 8px 6px; min-width: 0 }
+  .reading-choice .choice span { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; line-height: 1.5 }
+  .reading-choice .subtle { margin-top: 8px }
+  .reading-choice + .task-status { margin-top: -7px }
   .layouts { min-width: 218px }
   .layouts button { display: grid; grid-template-columns: 21px 1fr 16px; gap: 9px; padding: 10px 12px; width: 100%; text-align: left; font-size: 13px; border-radius: 6px }
   .layouts button[aria-checked=true] { color: var(--accent); background: var(--tint) }
@@ -66,33 +71,50 @@
   .import-form .question-editor { border-top: 1px solid var(--rule); padding-top: 14px }
   .question-editor .edit-nav { gap: 4px; padding: 4px; background: var(--tint); border-radius: 7px }
   .edit-nav select, .edit-options textarea, .edit-options select { margin: 0; padding: 6px 8px; font-size: 13px }
-  .edit-nav select { background: none; border: none; color: var(--accent); font-weight: 550 }
+  .edit-nav select { background-color: transparent; border-color: transparent; color: var(--accent); font-weight: 550; padding-right: 26px }
+  .edit-nav select:hover:not(:disabled) { border-color: var(--line) }
   .edit-stem { display: grid; grid-template-columns: 62px 1fr; gap: 12px; font-size: 13px }
   .edit-stem textarea, .question-editor label textarea, .edit-options textarea { font: 16px/1.45 var(--serif) }
   .question-editor textarea::placeholder { font: 14px/1.6 var(--ui) }
   .edit-options { display: flex; flex-direction: column; gap: 7px }
   .edit-options:empty { display: none }
-  .edit-options select { width: 57px; flex: none; color: var(--accent) }
+  .edit-options select { width: 58px; flex: none; color: var(--accent); padding-right: 24px }
   .edit-options textarea { min-height: 38px; field-sizing: content; max-height: 125px }
   .question-editor .icon svg { width: 15px; height: 15px }
   .question-editor .choice { margin-top: 8px }
 
-  .desk { width: 100% }
-  .task-rail { width: clamp(330px, 25cqw, 400px) }
+  .desk { width: 100%; align-self: center }
+  .reading-area { scrollbar-gutter: stable both-edges }
+  /* Keep both tracks even when empty. At 1160px this leaves 584px for the page. */
+  .desk.split {
+    display: grid;
+    max-width: calc(var(--measure) + 1020px);
+    --side: clamp(288px, (100% - var(--measure) - 150px) / 2, 370px);
+    grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
+    grid-template-rows: minmax(0, 1fr)
+  }
+  .split > .page { grid-area: 1 / 2 }
+  .split > .rail { grid-area: 1 / 3; width: 100%; min-width: 0 }
+  .split > .independent { grid-column: 1; border-left: 0; border-right: 1px solid var(--rule) }
   .independent .rail-head { font-size: 14px; font-weight: 600; color: var(--accent) }
   .task-rail.independent .rail-head { gap: 8px }
-  .single-task > .task-rail {
-    margin-right: max(0px, calc(var(--reader-width) - var(--origin) - var(--measure) - 508px));
-    border-right: 1px solid var(--rule)
+  .split .sheet { padding-top: clamp(52px, 5.2cqw, 83px) }
+  .compact > .rail {
+    position: absolute; inset: auto 0 0; width: 100%; height: 57%; z-index: 3;
+    border-left: 0; border-top: 1px solid var(--rule); box-shadow: 0 -5px 24px #1622240d;
+    overflow: auto
   }
-  @container margin (min-width: 1170px) {
-    .sheet {
-      margin-left: min(var(--origin), max(68px, calc(100% - var(--measure) - 68px)));
-      padding-top: clamp(52px, calc(var(--reader-width) * .052), 83px)
-    }
-    .headline h1 { font-size: 46px }
-    .headline .long-title { font-size: 37px }
-  }
+  .compact .scrim { background: transparent }
+  .compact > .rail.above-selection { inset: 0 0 auto; border-block: 0 1px; border-bottom: 1px solid var(--rule) }
+  .compact .rail-head { min-height: 44px; flex-shrink: 0; position: sticky; top: 0; background: var(--aside); z-index: 2 }
+  .compact .rail-scroll { min-height: 125px }
+  .compact .task-stem { padding-block: 7px }
+  .compact .task-stem.sticky { position: static }
+  .compact .task-top, .compact .task-footer { padding-block: 6px }
+  .compact .task-top, .compact .task-footer, .compact .pinned-task { flex-shrink: 0 }
+  .compact .task-meta { font-size: 11px }
+  .compact .task-stem .stem { font-size: 18px }
+  .compact .note-empty { padding-block: 16px }
   .task-rail .rail-head { gap: 20px; padding-left: 22px }
   .task-rail .rail-head > button:not(.icon) { gap: 5px }
   .task-top { padding: 15px 22px 13px; border-bottom: 1px solid var(--rule) }
@@ -149,12 +171,21 @@
   .finish-title h3 { margin: 7px 0 9px; font: 580 25px/1.3 var(--serif); letter-spacing: -.02em; overflow-wrap: anywhere }
   .finish-body textarea { line-height: 1.8 }
   .finish-body .review-wait, .review-select { font-size: 13px; color: var(--accent) }
-  .review-select select { width: auto; max-width: 65%; padding: 7px 10px; font-size: 13px; margin: 0 }
+  .review-select select { width: auto; max-width: 65%; padding: 7px 28px 7px 10px; font-size: 13px; margin: 0 }
   .review-text,.own-summary p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.95 }
   .review-text { min-height: 80px; max-height: 42vh; overflow: auto; padding: 3px 8px 8px 0; font-size: 15px; line-height: 1.85 }
   .review-text > div + div { margin-top: 15px }
   .review-text h4 { font-size: 14px; color: var(--accent); margin: 0 0 3px; font-weight: 600 }
   .review-text p { margin: 0 }
+  .review-record { min-width: 0 }
+  .review-record > * + * { margin-top: 10px }
+  .review-record .source-quote { padding-left: 14px; border-left: 2px solid var(--clay); overflow-wrap: anywhere }
+  .source-quote b, .ai-attribution, .reading-evidence { font-size: 13px; color: var(--soft) }
+  .source-quote p { margin: 4px 0; font: 17px/1.55 var(--serif) }
+  .reading-evidence summary { cursor: pointer; color: var(--accent) }
+  .reading-evidence[open] { max-height: 23vh; overflow: auto; overflow-wrap: anywhere }
+  .reading-evidence p { margin: 4px 0; line-height: 1.7; white-space: pre-wrap }
+  .reading-evidence section { padding: 8px 0; border-top: 1px solid var(--rule) }
   .own-summary { padding: 10px 15px; background: var(--aside); border-left: 2px solid var(--accent); font-size: 13px; max-height: 175px; overflow: auto }
   .own-summary b { font-size: 12px; color: var(--accent) }
   .own-summary p { margin-top: 4px }
@@ -166,9 +197,6 @@
     .task-rail .rail-head { gap: 16px; padding-inline: 17px }
     .task-meta { gap: 8px }
     .bar { padding-left: max(16px, var(--dsh-frame-leading-clearance, 0px)) }
-  }
-  @container margin (max-width: 869px) {
-    .task-rail { width: min(375px,95%) }
   }
   @container margin (max-width: 620px) {
     .bar { padding-left: max(10px, var(--dsh-frame-leading-clearance, 0px)) }
@@ -187,8 +215,8 @@
     .status .time.paused:has(+ .bookmark-link) svg { display: block }
   }
   @media (max-width: 520px) {
-    .control-grid { grid-template-columns: 1fr 1.7fr; gap: 8px }
-    .control-grid select { padding-inline: 6px; font-size: 13px }
+    .control-grid { grid-template-columns: 1fr; gap: 12px }
+    .control-grid select { padding: 8px 28px 8px 10px; font-size: 13px }
     .finish-body .modal-foot { gap: 7px }
     .modal-foot .primary,.modal-foot .secondary { padding-inline: 10px }
   }

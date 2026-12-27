@@ -4,10 +4,11 @@ import { BookOpen, ChevronRight, Download, FileUp, Pencil, Search } from 'lucide
 import { editable, editMark, now, type Mark } from '../core/model.ts'
 import type { Catalog, Book } from '../core/library.ts'
 import type { ReaderPort } from '../core/port.ts'
-import { baseDictionary, lookup } from '../core/dictionary.ts'
+import { baseDictionary } from '../core/dictionary.ts'
 import { examLocked } from '../core/questions.ts'
 import { groupName, sourceOptions } from '../core/source.ts'
-import { occurrences, vocabulary, type Occurrence, type VocabFilter } from '../core/vocabulary.ts'
+import { OfflineGloss } from './Definition.tsx'
+import { glossIndex, highlightRanges, type GlossHit, occurrences, vocabulary, type Occurrence, type VocabFilter } from '../core/vocabulary.ts'
 import { type ReadingSession, errorText } from './session.ts'
 import { addDefinitions, localDictionary } from './localDictionary.ts'
 import { ExamOptions, ExamTags, enabledLists, saveLists } from './ExamLists.tsx'
@@ -20,7 +21,45 @@ interface Props {
   port: ReaderPort; active?: ReadingSession; choose(book: Book, markId?: string): void
   catalog: Catalog; initialGroup: string; close(): void; back(): void
 }
-type Edit = { item: Occurrence; lemma: string; gloss: string; review: boolean }
+type Edit = { item: Occurrence; lemma: string; gloss: string; review: boolean; adopting?: boolean; replace?: boolean }
+
+function highlighted(text: string, query: string) {
+  const parts: React.ReactNode[] = []
+  let cursor = 0
+  for (const { index, length } of highlightRanges(text, query)) {
+    parts.push(text.slice(cursor, index), <mark key={index}>{text.slice(index, index + length)}</mark>)
+    cursor = index + length
+  }
+  return [...parts, text.slice(cursor)]
+}
+
+function Answer({ hit, query, adopt }: { hit: GlossHit; query: string; adopt?: (text: string) => void }) {
+  const [expanded, expand] = useState(false)
+  const [excerpt, select] = useState('')
+  const partial = hit.batch || hit.message.length > 600
+  const matched = highlightRanges(hit.message, query).length || highlightRanges(hit.question, query).length
+  const source = { manual: '主动提问', automatic: '自动建议', vocabulary: '集中查词', unknown: '历史记录' }[hit.origin]
+  const draft = partial ? excerpt.trim() : hit.message
+  return <details className="word-answer" onToggle={e => expand(e.currentTarget.open)}>
+    <summary>{hit.batch ? '本批原答' : 'AI 原答'} · {source} · {hit.createdAt.slice(0, 10)}{matched ? ' · 命中搜索' : ''}</summary>
+    {expanded && <>
+      {hit.origin !== 'automatic' && hit.origin !== 'vocabulary' && <p className="subtle">{highlighted(hit.question, query)}</p>}
+      <p>{highlighted(hit.message, query)}</p>
+      {adopt && partial && <>
+        <label>选取本处相关段落，可编辑（最多 600 字）
+          <select aria-label="选取原答段落" value="" onChange={e => select(e.target.value)}>
+            <option value="" disabled>选择一段，或在下方填写摘录</option>
+            {hit.message.split(/\n+/u).filter(line => line.trim()).map((line, i) =>
+              <option key={i} value={line}>{i + 1} · {line.slice(0, 36)}{line.length > 36 ? '…' : ''}</option>)}
+          </select>
+        </label>
+        <textarea aria-label="本处摘录" rows={3} value={excerpt} onChange={e => select(e.target.value)}/>
+        {draft.length > 600 && <p role="alert">已选 {draft.length} 字，请精简到 600 字以内。</p>}
+      </>}
+      {adopt && <button className="link small" disabled={!draft || draft.length > 600} onClick={() => adopt(draft)}>带入编辑框</button>}
+    </>}
+  </details>
+}
 
 export function Vocabulary({ port, active, choose, catalog, initialGroup, close, back }: Props) {
   const [filter, setFilter] = useState<VocabFilter>({ group: initialGroup })
@@ -39,7 +78,9 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
   const input = useRef<HTMLInputElement>(null)
   const revisions = useRef(new Map<string, number>())
   const dictionary = localDictionary()
-  const entries = useMemo(() => vocabulary(records, filter), [records, filter])
+  const [answers, setAnswers] = useState(new Map<Occurrence, GlossHit[]>())
+  const query = filter.search ?? ''
+  const entries = useMemo(() => vocabulary(records, filter, item => answers.get(item)), [records, filter, answers])
   const options = useMemo(() => sourceOptions(catalog.items), [catalog])
   const books = useMemo(() => new Map(catalog.items.map(book => [book.id, book])), [catalog])
   function change(data: VocabFilter) { setFilter({ ...filter, ...data }); setLimit(40); open('') }
@@ -48,6 +89,7 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
     setLoading(true)
     async function collect() {
       const all: Occurrence[] = []
+      const linked = new Map<Occurrence, GlossHit[]>()
       let failed = catalog.damaged.length
       for (const summary of catalog.items) {
         if (stopped) return
@@ -56,11 +98,17 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
           const book = await port.open(summary.id)
           if (stopped) return
           revisions.current.set(summary.id, book.revision)
-          all.push(...occurrences(personalMarks(book.file), dictionary))
+          const file = personalMarks(book.file)
+          const index = glossIndex(file)
+          for (const item of occurrences(file, dictionary)) {
+            all.push(item)
+            const hits = index.get(item.markId)
+            if (hits) linked.set(item, hits)
+          }
         } catch { failed++ }
       }
       if (!stopped) {
-        setRecords(all); setLoading(false); setSkipped(failed)
+        setAnswers(linked); setRecords(all); setLoading(false); setSkipped(failed)
       }
     }
     void collect()
@@ -91,9 +139,11 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
   }
   async function update(data: Edit) {
     const { item, lemma, gloss, review } = data
+    if (data.adopting && (!gloss.trim() || (item.gloss && !data.replace))) return
     const { book, mark } = await validate(item)
     const patch: Pick<Mark, 'review' | 'vocabulary'> = {
-      review, vocabulary: { ...mark.vocabulary, lemma: lemma.trim(), gloss: gloss.trim() },
+      review: data.adopting ? mark.review : review,
+      vocabulary: { ...mark.vocabulary, lemma: data.adopting ? mark.vocabulary?.lemma ?? '' : lemma.trim(), gloss: gloss.trim() },
     }
     if (active?.id === item.articleId) {
       active.update(editMark(active.doc, mark.id, patch), { undoable: true })
@@ -116,27 +166,30 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
     <form className="stack" onSubmit={e => { e.preventDefault(); void run(() => update(edit)) }}>
       <blockquote lang="en" className="quote word">{edit.item.form}</blockquote>
       <p lang="en" className="example-sentence">{edit.item.sentence}</p>
-      <label>词条原形<input aria-label="词条原形" maxLength={120} value={edit.lemma}
+      <label>词条原形<input disabled={edit.adopting} aria-label="词条原形" maxLength={120} value={edit.lemma}
         placeholder="留空则按本地规则归并" onChange={e => setEdit({ ...edit, lemma: e.target.value })}/></label>
+      {edit.adopting && edit.item.gloss && <p className="subtle">原语境释义 · {edit.item.gloss}</p>}
       <label>语境释义<textarea aria-label="语境释义" maxLength={600} rows={3} value={edit.gloss}
         placeholder={edit.item.interpretation?.slice(0, 100) || '只记录这一句里的意思'} onChange={e => setEdit({ ...edit, gloss: e.target.value })}/></label>
-      <label className="row checkline"><input type="checkbox" checked={edit.review}
+      <label className="row checkline"><input type="checkbox" disabled={edit.adopting} checked={edit.review}
         onChange={e => setEdit({ ...edit, review: e.target.checked })}/>加入复习</label>
+      {edit.adopting && edit.item.gloss && <label className="row checkline"><input type="checkbox" checked={!!edit.replace}
+        onChange={e => setEdit({ ...edit, replace: e.target.checked })}/>替换这一处的原释义</label>}
       <p className="subtle">只改这一处的词条归属和释义，原文、笔记与个人理解不变。</p>
       {error && <div role="alert">{error}</div>}
       <footer className="row modal-foot"><span className="grow"/>
         <button className="secondary" type="button" disabled={busy} onClick={() => setEdit(undefined)}>取消</button>
-        <button className="primary" type="submit" disabled={busy}>保存词条</button></footer>
+        <button className="primary" type="submit" disabled={busy || !!(edit.adopting && (!edit.gloss.trim() || (edit.item.gloss && !edit.replace)))}>保存词条</button></footer>
     </form>
   </Dialog>
   return <ShelfPage title="词汇本" close={close} back={back} busy={busy}>
     <div className="wordbook">
       <div className="row wordbook-tools">
         <label className="search"><Search size={15}/><input type="search" aria-label="搜索词汇本"
-          placeholder="搜索词形、释义或文章" value={filter.search ?? ''} onChange={e => change({ search: e.target.value })}/></label>
+          placeholder="搜索词形、释义、原答或文章" value={filter.search ?? ''} onChange={e => change({ search: e.target.value })}/></label>
         <button className="secondary" disabled={loading || !entries.length || busy} onClick={() => downloadJSON(
           'Margin-' + now().slice(0, 10) + '.vocabulary.json',
-          JSON.stringify({ format: 'margin-vocabulary', version: 1, createdAt: now(), entries }, null, 2))}>
+          JSON.stringify({ format: 'margin-vocabulary', version: 1, createdAt: now(), entries: entries.map(({ viaGloss, ...entry }) => entry) }, null, 2))}>
           <Download size={14}/>导出词汇本</button>
       </div>
       <div className="row group-filters">
@@ -171,30 +224,37 @@ export function Vocabulary({ port, active, choose, catalog, initialGroup, close,
             {!!records.length && <button className="link" onClick={() => { setFilter({}); setRecent(false) }}>清除筛选</button>}</div> :
           entries.slice(0, limit).map(entry => {
             const key = entry.type + entry.lemma
-            const def = lookup(entry.lemma, dictionary)
+            const def = dictionary.get(entry.lemma)
             const glosses = [...new Set(entry.items.map(i => i.gloss || i.interpretation).filter(Boolean))]
             return <section key={key} className="vocab-entry">
               <button className="row vocab-heading" aria-label={'展开词条 ' + entry.lemma} aria-expanded={opened === key}
                 onClick={() => open(key === opened ? '' : key)}>
                 <ChevronRight size={14}/><span className="lemma cut" lang="en">{entry.lemma}</span>
                 <ExamTags lists={lists} term={entry.lemma}/>
-                <span className="cut gloss">{glosses.join(' / ') || def?.gloss || (entry.type === 'phrase' ? '搭配' : '待补释义')}</span>
+                <span className="cut gloss">{entry.viaGloss ? '原答命中 · 展开查看' : glosses.join(' / ') || def?.gloss || (entry.type === 'phrase' ? '搭配' : '待补释义')}</span>
                 <span className="grow"/><span className="meta">{entry.count} 处 · {entry.articles} 篇</span>
               </button>
               {opened === key && <div className="occurrences">
-                {def && <p className="dictionary-hint">词典 · {def.pos} {def.pronunciation}　{def.gloss}</p>}
+                {def ? <p className="dictionary-hint">基础词典 · {def.pos} {def.pronunciation}　{def.gloss}</p>
+                  : <OfflineGloss lemma={entry.lemma} form={entry.items[0].form}/>}
                 {entry.items.map(item => {
                   const archived = !!books.get(item.articleId)?.archived
-                  return <div key={item.markId + item.createdAt} className="occurrence">
+                  return <div key={item.articleId + item.markId + item.createdAt} className="occurrence">
                     <div className="row">
                       <b lang="en" className="cut">{item.form}</b>
                       {item.review && <span className="meta">复习</span>}
                       <span className="grow"/><span className="meta">{item.createdAt.slice(0, 10)}</span>
                     </div>
-                    {item.gloss && <p className="own-gloss">{item.gloss}</p>}
-                    {item.interpretation && <p className="subtle">我的理解 · {item.interpretation}</p>}
-                    {item.orphaned ? <p className="subtle">引文待核对</p> : <p className="example-sentence" lang="en">{item.sentence}</p>}
-                    <p className="source-path">{groupName(item.source.path) || '未分类'} · {item.title}</p>
+                    {item.gloss && <p className="own-gloss">我保存的语境义 · {highlighted(item.gloss, query)}</p>}
+                    {item.interpretation && <p className="subtle">我的理解 · {highlighted(item.interpretation, query)}</p>}
+                    {item.orphaned ? <p className="subtle">引文待核对</p> : <p className="example-sentence"><span className="meta">原句 · </span><span lang="en">{item.sentence}</span></p>}
+                    <p className="source-path">来源 · {groupName(item.source.path) || '未分类'} · {highlighted(item.title, query)}{archived && ' · 已归档，恢复后可编辑'}</p>
+                    {answers.get(item)?.map(hit => <Answer key={hit.feedbackId} hit={hit} query={query}
+                      adopt={archived || busy ? undefined : gloss => {
+                        setError('')
+                        setEdit({ item, lemma: item.lemma, gloss, review: item.review, adopting: true })
+                      }}/>)}
+
                     <div className="row">
                       {!archived && <button className="link small" disabled={busy} onClick={() => {
                         setError('')

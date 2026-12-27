@@ -7,7 +7,8 @@ import { reviewLabels, type ReadingFile } from '../core/model.ts'
 import { examLocked } from '../core/questions.ts'
 import { errorText } from './session.ts'
 import { Brand } from './ui.tsx'
-import { ReviewText } from './Finish.tsx'
+import { ReadingEvidence, ReviewRecord } from './Finish.tsx'
+import { feedbackOrigin } from '../core/reviewEvidence.ts'
 
 type PageProps = {
   title: string
@@ -71,16 +72,17 @@ export function HistoryPage({ catalog, port, back, close, active }: {
       {error && <p role="alert">{error}</p>}
       {!available.length ? <p className="empty">还没有可查看的文章。严格考试交卷后开放。</p> : doc ? <>
         {!!doc.completion.self && <section className="own-summary"><b>我的总结</b><p>{doc.completion.self}</p></section>}
+        {!!(doc.reviews.length || doc.feedback.length) && <ReadingEvidence doc={doc}/>}
         {!doc.completion.self && !doc.reviews.length && !doc.feedback.length && <p className="empty">这篇还没有留下问答或总结。</p>}
         {doc.reviews.slice().reverse().map(r => <details key={r.id}>
           <summary>{reviewLabels[r.kind]} · {r.createdAt.slice(0,10)}</summary>
-          {!!r.self && r.self !== doc.completion.self && <p>{r.self}</p>}
-          {r.coverage === 'partial' && <p className="meta">仅覆盖部分材料</p>}
-          <ReviewText message={r.message}/>
+          <ReviewRecord review={r} text={doc.article.text}/>
         </details>)}
         {doc.feedback.slice().reverse().map(f => <details key={f.id}>
-          <summary>{f.question || '伴读批注'} · {f.createdAt.slice(0,10)}</summary>
-          <blockquote lang="en">{f.anchor.quote}</blockquote><p>{f.message}</p>
+          <summary>{feedbackOrigin(f) === 'manual' && '我的提问 · '}{f.question || '伴读批注'} · {f.createdAt.slice(0,10)}</summary>
+          <blockquote lang="en">{f.anchor.quote}</blockquote>
+          {f.anchor.orphaned && <p className="subtle">引文待核对</p>}
+          <p>AI 回复 · {f.message}</p>
         </details>)}
       </> : !error && <p className="empty">正在读取本地记录…</p>}
     </div>

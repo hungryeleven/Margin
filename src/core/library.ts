@@ -47,7 +47,9 @@ function publicBook(record: Stored, recovered = false) {
 function summarize({ record, recovered }: Loaded, isArchived?: (sid: string) => boolean) {
   const { file, archived, revision } = record
   return {
-    id: file.article.id, title: file.article.title, updatedAt: file.updatedAt, archived,
+    id: file.article.id, title: file.article.title, updatedAt: file.updatedAt,
+    // Original creation, never the group/archive time that bumps updatedAt.
+    createdAt: file.article.createdAt, archived,
     revision, recovered: Boolean(recovered), words: countWords(file.article.text),
     bindingUnverified: !!record.bindingUnverified,
     sessionArchived: !record.bindingUnverified && record.sessionId && isArchived ? isArchived(record.sessionId) : undefined,

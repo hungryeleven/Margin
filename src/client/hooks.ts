@@ -8,6 +8,18 @@ import { examLocked } from '../core/questions.ts'
 import { reread, started } from '../core/reading.ts'
 
 export function useProgress(session: ReadingSession, area: RefObject<HTMLDivElement | null>, lines: Paragraph[]) {
+  // Scrolling cannot express progress when the whole sheet fits on one screen.
+  const [single, setSingle] = useState(false)
+  useLayoutEffect(() => {
+    const node = area.current!
+    const sheet = node.querySelector<HTMLElement>('.sheet')!
+    const measure = () => setSingle(node.scrollHeight - node.clientHeight <= 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(sheet)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [session, area])
   useLayoutEffect(() => {
     const node = area.current!
     const initial = session.doc.reading
@@ -62,7 +74,7 @@ export function useProgress(session: ReadingSession, area: RefObject<HTMLDivElem
     }
   }, [session, area, lines])
 
-  return useReadingClock(session, area)
+  return { ...useReadingClock(session, area), single }
 }
 
 // Keep the running flag ephemeral. Opening a book, receiving a reply or
@@ -252,7 +264,7 @@ export function useAssistant(session: ReadingSession, arrived: (note: Feedback) 
     if (!text || !port.ask || silent || busy || running.current) return false
     const controller = new AbortController()
     running.current = controller
-    setError(''); setBusy(true); setPending(text)
+    setError(''); setBusy(true); setPending(options.automatic ? '智能伴读 · 正在整理新标生词' : text)
     try {
       const sent = await session.ask(target, text, controller.signal, options)
       if (!sent) setBusy(false)

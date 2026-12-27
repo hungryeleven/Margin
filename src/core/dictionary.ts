@@ -1,3 +1,6 @@
+import { inflections } from './inflections.ts'
+import type { OfflineDefinition } from './port.ts'
+
 // Original, deliberately small offline glossary. No lookup can access the
 // network. Readers can add their own UTF-8 tab-separated definitions.
 export type Definition = {
@@ -5,6 +8,7 @@ export type Definition = {
 }
 export type Dictionary = Map<string, Definition>
 const starter = [
+  ['postpone', '推迟，延期', 'v.', 'pəʊstˈpəʊn', 'We had to postpone the walk until Friday.'],
   ['recede', '退去，逐渐远离', 'v.', 'rɪˈsiːd', 'We waited for the water to recede.'],
   ['tarnish', '使失去光泽，损害声誉', 'v.', 'ˈtɑːnɪʃ', 'The damp air had tarnished the silver.'],
   ['tide', '潮汐，潮水', 'n.', 'taɪd', 'At low tide the rocks were easy to reach.'],
@@ -100,34 +104,67 @@ export function parseDictionary(tsv: string): Dictionary {
 
 const forms = new Map(Object.entries({
   took: 'take', taken: 'take', went: 'go', gone: 'go', began: 'begin', begun: 'begin', brought: 'bring',
-  bought: 'buy', came: 'come', did: 'do', done: 'do', felt: 'feel', found: 'find', gave: 'give', given: 'give',
-  grew: 'grow', grown: 'grow', had: 'have', has: 'have', left: 'leave', lent: 'lend', made: 'make', met: 'meet',
-  ran: 'run', saw: 'see', seen: 'see', said: 'say', stood: 'stand', struck: 'strike', thought: 'think',
+  bought: 'buy', came: 'come', did: 'do', done: 'do', gave: 'give', given: 'give',
+  grew: 'grow', grown: 'grow', had: 'have', has: 'have', lent: 'lend', made: 'make', met: 'meet',
+  ran: 'run', seen: 'see', said: 'say', stood: 'stand', struck: 'strike',
   drew: 'draw', drawn: 'draw', knew: 'know', known: 'know', wrote: 'write', written: 'write',
-  children: 'child', women: 'woman', men: 'man', feet: 'foot', shelves: 'shelf', people: 'person',
+  children: 'child', women: 'woman', men: 'man', feet: 'foot', shelves: 'shelf',
 }))
 
-// Prefer an attested headword over a suffix guess. This is reversible at each
-// occurrence. No rule asserts a sense or the reader's level of mastery.
+// The reciprocal index excludes ambiguous forms and exact headwords.
+// Keep client and host on the same baseline regardless of CET badge settings.
+let indexed: Map<string, string> | undefined
+function indexedForms() {
+  if (indexed) return indexed
+  indexed = new Map()
+  for (const row of inflections.split('\n')) {
+    const [head, ...words] = row.split(' ')
+    for (const word of words) indexed.set(word, head)
+  }
+  return indexed
+}
+
 export function headword(form: string, dictionary = baseDictionary) {
   const key = normalizeWord(form)
-  if (dictionary.has(key)) return key
-  if (forms.has(key)) return forms.get(key)!
-  if (!/^[a-z]{4,}$/u.test(key)) return key
-  if (/(?:ies|ied)$/u.test(key) && key.length > 4) return key.slice(0, -3) + 'y'
+  if (dictionary.has(key) || !/^[a-z]+$/u.test(key)) return key
+  const known = forms.get(key) ?? indexedForms().get(key)
+  if (known) return known
+  // A suffix can suggest a lookup, never supply a missing headword.
+  const candidates = new Set<string>()
+  const consider = (word: string) => { if (dictionary.has(word)) candidates.add(word) }
+  if (/(?:ies|ied)$/u.test(key)) consider(key.slice(0, -3) + 'y')
   if (key.endsWith('ed') || key.endsWith('ing')) {
     const stem = key.slice(0, key.endsWith('ed') ? -2 : -3)
-    if (dictionary.has(stem)) return stem
-    if (dictionary.has(stem + 'e')) return stem + 'e'
-    if (/([bdgmnprt])\1$/u.test(stem)) return stem.slice(0, -1)
-    if (stem.length >= 3 && !/(?:thing|king|ring|spring|morning|evening|ceiling|meaning|seed|speed|need)$/u.test(key)) return stem
+    if (stem.length >= 2) {
+      consider(stem)
+      consider(stem + 'e')
+      if (/([bdgmnprt])\1$/u.test(stem)) consider(stem.slice(0, -1))
+    }
   }
-  if (/(?:ch|sh|ss|x|z)es$/u.test(key)) return key.slice(0, -2)
-  if (key.endsWith('s') && !/(?:ss|us|is|ous|ics|ness|news)$/u.test(key)) return key.slice(0, -1)
-  return key
+  if (/(?:ch|sh|s|x|z)es$/u.test(key)) consider(key.slice(0, -2))
+  if (key.endsWith('s') && !/(?:ss|us|is|ous|ics|ness|news)$/u.test(key)) consider(key.slice(0, -1))
+  return candidates.size === 1 ? [...candidates][0] : key
 }
 
 export function lookup(form: string, dictionary = baseDictionary) {
   const key = normalizeWord(form)
   return dictionary.get(key) ?? dictionary.get(headword(form, dictionary))
+}
+
+// Optional fallback for forms outside any Map. It receives keys that the rules
+// above already merged, so the large offline list never changes lemmatisation,
+// labels or the Map itself. Without a provider nothing below runs.
+export type OfflineProvider = (words: string[], signal?: AbortSignal) => Promise<(OfflineDefinition | null)[]>
+let provider: OfflineProvider | undefined
+export function setOfflineProvider(next: OfflineProvider | undefined) { provider = next }
+
+/** The merged headword wins; the surface form and its ellipsis-free spelling are only tried afterwards. */
+export async function offlineLookup(lemma: string, form: string, signal?: AbortSignal): Promise<OfflineDefinition | null> {
+  if (!provider) return null
+  const surface = normalizeWord(form)
+  const words = [...new Set([normalizeWord(lemma), surface, surface.replace(/ … /gu, ' ')])]
+    .filter(word => word.length > 0 && word.length <= 120)
+  if (!words.length) return null
+  const found = await provider(words, signal)
+  return found?.find(entry => !!entry) ?? null
 }

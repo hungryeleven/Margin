@@ -34,7 +34,7 @@ async function run(settings, check) {
     await openPanel(host, async page => {
       await expect(title(page)).toHaveText('What the Tide Leaves Behind')
       assert.ok(!host.info().includes('calling margin_read'))
-      await check(page)
+      await check(page, host)
     }, { screenshot: resolve('.work/upgrade-failure.png') })
   } finally { await host.stop() }
 }
@@ -45,6 +45,24 @@ async function ask(page, count) {
   await expect(root(page).locator('.reply')).toHaveCount(count, { timeout: 20_000 })
   await expect(action(page, '停止回答')).toHaveCount(0)
   return exportFile(page)
+}
+const more = async (page, item) => {
+  await action(page, '更多操作').click()
+  await root(page).getByRole('menuitem', { name: item, exact: true }).click()
+}
+/** v0.3 answers plain questions without a conversation. The original legacy
+ * thread is exercised by a complex task, which still runs inside it. */
+async function review(page, host) {
+  await more(page, '完成阅读')
+  await action(page, '直接完成').click()
+  await expect(root(page).locator('dialog')).toHaveCount(0)
+  await more(page, '完成阅读')
+  await action(page, '快速总结').click()
+  await action(page, '请 AI 总结').click()
+  await expect(root(page).locator('.review-text')).toContainText('升级示例', { timeout: 20_000 })
+  await action(page, '返回文章').click()
+  assert.ok(host.info().includes('original review thread in legacy workspace'))
+  assert.ok(!host.info().includes('[margin-test] direct call'), 'a complex task never becomes a direct request')
 }
 let original
 await install(old, oldVersion)
@@ -71,9 +89,12 @@ await run(env, async page => {
   assert.deepEqual(article.feedback, original.feedback)
   await action(page, '读到这里 · 第 3 段').click()
   await expect(root(page).locator('.sync')).toContainText('已保存')
-  const next = await ask(page, 2)
+  await review(page, host)
+  const next = await exportFile(page)
   assert.deepEqual(next.feedback[0], original.feedback[0])
-  assert.equal(next.feedback[1].source, 'tool')
+  assert.equal(next.feedback.length, 1)
+  assert.equal(next.reviews.length, 1)
+  assert.equal(next.reviews[0].source, 'tool')
   assert.ok(!JSON.stringify(next).includes(sid))
   assert.equal(JSON.parse(await readFile(filePath, 'utf8')).sessionId, sid)
   assert.equal(await readFile(filePath + (oldFormat === 2 ? '.pre-v3' : '.pre-v4'), 'utf8'), pre)

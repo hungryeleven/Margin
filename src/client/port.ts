@@ -10,8 +10,11 @@ export interface Connection {
   }
 }
 
-export function localPort(): ReaderPort {
-  return new Library(new BrowserStore())
+/** `define` is supplied by the standalone page from its embedded list; the shelf itself never needs one. */
+export function localPort(define?: ReaderPort['define']): ReaderPort {
+  const port: ReaderPort = new Library(new BrowserStore())
+  if (define) port.define = define
+  return port
 }
 
 export function dshPort(connection: Connection): ReaderPort {
@@ -38,5 +41,6 @@ export function dshPort(connection: Connection): ReaderPort {
     state: (id, feedbackVersion) => rpc('state', { id, feedbackVersion }),
     cancel: id => rpc('cancel', { id }),
     unlink: (id, revision) => rpc('unlink', { id, revision }),
+    define: words => rpc('define', { words }),
   }
 }

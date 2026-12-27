@@ -5,7 +5,9 @@ import { maxRounds } from '../core/suggestions.ts'
 import { Library } from '../core/library.ts'
 import type { Ask } from '../core/port.ts'
 import { DiskStore } from './disk.ts'
-import { Coach } from './coach.ts'
+import { Coach, type DirectRunner } from './coach.ts'
+import { directCall, directDeps } from './direct.ts'
+import { hostDefine } from './dictionary.ts'
 import { nativeSessions, type NativeHost } from './native.ts'
 
 type SessionEvent =
@@ -14,7 +16,9 @@ type SessionEvent =
   | { type: 'turn/end'; data: { reason: { kind: string } } }
 
 interface Host extends NativeHost {
-  reflect: { provide(name: string, api: object): unknown }
+  reflect: { provide(name: string, api: object): unknown; get(name: string): unknown }
+  /** Runs a callback while the named services exist; neither is required for this plugin. */
+  inject(deps: string[], callback: (scoped: Host) => unknown): unknown
   connection: { rpc: { handle(channel: string, handler: (method: string, payload: unknown, signal: AbortSignal,
     peer: { principal: { kind: string } }) => Promise<unknown>): unknown } }
   on(name: 'session/event', listener: (session: { id: string }, event: SessionEvent) => void): unknown
@@ -23,11 +27,14 @@ interface Host extends NativeHost {
 const revision = z.int().positive()
 const version = z.int().nonnegative()
 export function makeHandler(library: Library, coach: Coach) {
+  const define = hostDefine()
   return async function dispatch(method: string, raw: unknown, signal: AbortSignal) {
     signal.throwIfAborted()
     const args = z.record(z.string(), z.unknown()).parse(raw)
     if (method === 'list') return library.list(sid => coach.archived(sid))
     if (method === 'create') return library.create(args.file as ReadingFile, z.boolean().optional().parse(args.archived))
+    // Offline definitions need no article, so they come before the id check.
+    if (method === 'define') return define(z.array(z.string().max(120)).max(500).parse(args.words), signal)
     const id = idSchema.parse(args.id)
     switch (method) {
       case 'open': return library.open(id)
@@ -70,9 +77,24 @@ export function makeHandler(library: Library, coach: Coach) {
 
 export const name = 'margin'
 export const inject = ['connection', 'sessionController', 'agents', 'workspaceRegistry', 'sessionQuery']
+/** Hands the coach one session-less runner when this scope exposes the current
+ * DSH model, or none when it does not. Both services stay optional: a host
+ * without them keeps the conversation path. */
+export function wireDirect(coach: Coach, scope: unknown): DirectRunner | null {
+  const deps = directDeps(scope)
+  coach.direct = deps ? (packet, signal) => directCall(deps, packet, signal) : null
+  return coach.direct
+}
 export function apply(ctx: Host) {
   const library = new Library(new DiskStore())
   const coach = new Coach(library.storage, nativeSessions(ctx))
+  wireDirect(coach, ctx)
+  // The child fiber runs only while both services exist, so the capability may
+  // also arrive after this plugin has loaded, and it is withdrawn again when
+  // either service goes away. Margin itself never requires either.
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['llm', 'agentDefaultModel'], scoped => { wireDirect(coach, scoped); return () => { coach.direct = null } })
+  }
   const dispatch = makeHandler(library, coach)
   ctx.reflect.provide('marginShelf', { invoke: coach.invoke.bind(coach) })
   ctx.connection.rpc.handle('/margin', async (method, payload, signal, peer) => {
