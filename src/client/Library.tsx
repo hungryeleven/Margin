@@ -1,14 +1,15 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowRight, BookMarked, Check, Download, FileUp, FolderInput, History, LibraryBig, ListChecks, Plus, Search } from 'lucide-react'
-import { createFile, maxBytes, maxChars, newEdition, parseFile, type ReadingFile } from '../core/model.ts'
+import { createFile, maxBytes, maxChars, newEdition, parseFile, type ReadingFile, type ReadingMode } from '../core/model.ts'
+import { ReadingChoice } from './Settings.tsx'
 import { backupShelf, libraryBytes, parseBackup, restoreShelf, type Backup } from '../core/backup.ts'
 import type { Book, Catalog, Summary } from '../core/library.ts'
 import { countWords } from '../core/text.ts'
 import type { ReaderPort } from '../core/port.ts'
-import { Dialog, download, downloadJSON, elapsed, IconButton } from './ui.tsx'
+import { Dialog, download, downloadJSON, elapsed, IconButton, localStamp } from './ui.tsx'
 import { confirmedQuestions, initialQuestions, QuestionEditor } from './Questions.tsx'
-import { errorText, type ReadingSession } from './session.ts'
+import { errorText, linkPreference, rememberLink, type ReadingSession } from './session.ts'
 import { groupName, inGroup, makeSource, sourceOptions } from '../core/source.ts'
 import { GroupFilters, Organize, SourceFields } from './Groups.tsx'
 import { HistoryPage, ShelfPage } from './ShelfPage.tsx'
@@ -16,6 +17,8 @@ import { Vocabulary } from './Vocabulary.tsx'
 import { practiceFile, sampleFile } from './sample.ts'
 
 type Common = { close(): void; port: ReaderPort; choose(book: Book, markId?: string): void }
+/** Only an article with a verified session binding has anything to link. */
+const linkable = (m: Summary) => m.sessionArchived !== undefined
 export function BookList({ port, active, choose, close, add, exportCurrent }: Common & {
   active?: ReadingSession
   add(): void
@@ -30,7 +33,15 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
   const [batch, setBatch] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [archived, setArchived] = useState(false)
-  const [linked, setLinked] = useState(false)
+  // Archive and restore remember their own link choice on this device; both start off.
+  const [links, setLinks] = useState(() => ({ archive: linkPreference('archive'), restore: linkPreference('restore') }))
+  const linked = archived ? links.restore : links.archive
+  function setLinked(value: boolean) {
+    const direction = archived ? 'restore' : 'archive'
+    setLinks(current => ({ ...current, [direction]: value }))
+    rememberLink(direction, value)
+  }
+  const [confirming, setConfirming] = useState<Summary>()
   const [search, setSearch] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -47,9 +58,14 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
   }
   function switchArchive(item: Summary) {
     void run(async () => {
-      try { await port.archive(item.id, item.revision, !archived, linked) }
+      try { await port.archive(item.id, item.revision, !archived, linkable(item) && linked) }
       finally { await refresh() }
     })
+  }
+  // A remembered choice only pre-fills the confirmation; a linked article always asks first.
+  function requestArchive(item: Summary) {
+    if (linkable(item)) setConfirming(item)
+    else switchArchive(item)
   }
   const back = () => { setReview(undefined); void refresh() }
   if (catalog && review === 'words') return <Vocabulary {...{ port, active, choose, catalog, close, back }} initialGroup={group}/>
@@ -101,10 +117,25 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
       <span className="grow"/>
       <span className="meta">{port.ask ? 'DSH 本地书库' : '此浏览器的本地书库'}</span>
     </div>
-    {port.syncArchive && <label className="row checkline">
+    {port.syncArchive && !!items?.some(linkable) && <label className="row checkline">
       <input type="checkbox" checked={linked} onChange={e => setLinked(e.target.checked)}/>
       {archived ? '恢复文章时一并恢复对应的 DSH 会话' : '归档文章时一并归档对应的 DSH 会话'}
+      <span className="meta">仅对有伴读会话的文章生效，执行前可改</span>
     </label>}
+    {confirming && <Dialog size="small" title={archived ? '恢复文章' : '归档文章'} close={() => setConfirming(undefined)}>
+      <div className="stack">
+        <p><b className="cut">{confirming.title}</b></p>
+        <p className="subtle">{archived ? '文章将回到「阅读中」，标注和问答都会保留。' : '文章移入「已归档」，标注和问答都会保留，随时可以恢复。'}</p>
+        <label className="row checkline"><input type="checkbox" data-focus="" checked={linked} onChange={e => setLinked(e.target.checked)}/>
+          {archived ? '同时恢复对应的 DSH 会话' : '同时归档对应的 DSH 会话'}</label>
+        <p className="subtle">这篇文章有伴读会话。勾选按归档、恢复分别在本设备记住，下次执行前仍可更改。</p>
+        <footer className="row modal-foot"><span className="grow"/>
+          <button type="button" className="secondary" onClick={() => setConfirming(undefined)}>取消</button>
+          <button type="button" className="primary" disabled={busy} onClick={() => { const item = confirming; setConfirming(undefined); switchArchive(item) }}>
+            {archived ? '确认恢复' : '确认归档'}</button>
+        </footer>
+      </div>
+    </Dialog>}
     {error && <p role="alert">{error}</p>}
     {!!catalog?.damaged.length && <p role="alert">{catalog.damaged.length} 篇文件无法读取。原文件已保留，请从 JSON 备份恢复。</p>}
     <div className="books">
@@ -125,7 +156,7 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
             {item.seconds > 0 && ' · ' + elapsed(item.seconds)} · {item.words.toLocaleString()} 词 · {item.count} 条标注
             {!!item.questions && ' · 已答 ' + item.answered + '/' + item.questions}
             {item.sessionArchived !== undefined && (item.sessionArchived ? ' · 会话已归档' : ' · 会话未归档')}
-            {item.recovered && ' · 从备份恢复'}</div>
+            {item.recovered && ' · 从备份恢复'} · 创建 {localStamp(item.createdAt)}</div>
           {item.bindingUnverified && <div className="meta">伴读暂停 · 请核对备份后重连</div>}
         </button>
         {item.sessionArchived !== undefined && item.sessionArchived !== archived && port.syncArchive &&
@@ -141,7 +172,7 @@ export function BookList({ port, active, choose, close, add, exportCurrent }: Co
           else download((await port.open(item.id)).file)
         })}/>
         {item.id !== activeId && <IconButton disabled={busy} label={archived ? '恢复到书库' : '归档文章'}
-          icon={archived ? ArchiveRestore : Archive} onClick={() => switchArchive(item)}/>}
+          icon={archived ? ArchiveRestore : Archive} onClick={() => requestArchive(item)}/>}
       </div>)}
     </div>
     <footer className="row modal-foot shelf-foot">
@@ -182,6 +213,7 @@ export function ImportDialog({ close, port, choose, previous, openShelf }: Commo
   const [title, setTitle] = useState(previous?.article.title ?? '')
   const [text, setText] = useState(previous?.article.text ?? '')
   const [goal, setGoal] = useState('')
+  const [mode, setMode] = useState<ReadingMode>('extensive')
   const [path, setPath] = useState('')
   const [tags, setTags] = useState('')
   const [groups, setGroups] = useState<string[]>([])
@@ -222,7 +254,7 @@ export function ImportDialog({ close, port, choose, previous, openShelf }: Commo
         openShelf()
         return
       }
-      const doc = backup ?? (previous ? newEdition(previous, title, text) : createFile(title, text, 'extensive', goal))
+      const doc = backup ?? (previous ? newEdition(previous, title, text) : createFile(title, text, mode, goal))
       if (withQuestions && !backup && !previous) doc.task = confirmedQuestions(draft, doc.reading)
       if (!backup && !previous && (path.trim() || tags.trim())) doc.source = makeSource(path, tags)
       choose(await port.create(doc))
@@ -248,7 +280,7 @@ export function ImportDialog({ close, port, choose, previous, openShelf }: Commo
         <p className="eyebrow">恢复备份</p>
         <h3>{backup.article.title}</h3>
         <p>{backup.annotations.length} 条标注 · {backup.feedback.length} 条伴读批注 · {backup.task?.questions.length ?? 0} 道题 · {backup.reviews.length} 份总结</p>
-        <p className="subtle">作为独立文章导入，保留原有书库。提问时会新建伴读会话。</p>
+        <p className="subtle">作为独立文章导入，保留原有书库。{port.ask && '普通问答只存本篇，AI 总结等任务才会新建会话。'}</p>
         <button className="link" type="button" disabled={busy} onClick={() => setBackup(undefined)}>返回粘贴正文</button>
       </section> : <>
         <label>标题 <span className="meta">选填</span>
@@ -258,6 +290,7 @@ export function ImportDialog({ close, port, choose, previous, openShelf }: Commo
           <textarea data-focus="" aria-label="英文正文" className="paste" placeholder="在这里粘贴英文文章…" value={text}
             spellCheck={false} onChange={e => setText(e.target.value)}/>
         </label>
+        {!previous && <ReadingChoice mode={mode} change={setMode}/>}
         {!previous && <label>阅读目标 <span className="meta">选填</span><input placeholder="例如，弄清作者支持哪一种观点" maxLength={600}
           value={goal} aria-label="阅读目标" onChange={e => setGoal(e.target.value)}/></label>}
         {!previous && <details className="import-source" onToggle={e => {

@@ -59,6 +59,13 @@ export function elapsed(seconds: number) {
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .slice(seconds >= 3600 ? 0 : 1).map(n => String(n).padStart(2, '0')).join(':')
 }
+/** Local wall-clock text for a stored instant, independent of the UI locale. */
+export function localStamp(iso: string) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 export function download(doc: ReadingFile) {
   downloadJSON(doc.article.title.slice(0, 90) + '.margin.json', JSON.stringify(doc))
 }

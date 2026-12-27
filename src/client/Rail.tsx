@@ -10,10 +10,12 @@ import { Dot, IconButton, Tag } from './ui.tsx'
 import { sampleText } from './sample.ts'
 
 import { examLocked } from '../core/questions.ts'
+import { feedbackOrigin } from '../core/reviewEvidence.ts'
 import { PinnedTask, TaskPanel, type TaskActions } from './TaskPanel.tsx'
 
 export type Tab = 'notes' | 'coach' | 'task'
 interface RailProps {
+  unread: boolean
   guide?: React.ReactNode
   task?: TaskActions
   positions: { active: string }
@@ -52,7 +54,42 @@ function lineLabel(lines: Paragraph[], m: Mark | Feedback) {
 const ordered = (a: Mark, b: Mark) => Number(!a.anchor.orphaned) - Number(!b.anchor.orphaned) ||
   a.anchor.start - b.anchor.start || b.anchor.end - a.anchor.end
 
-function Notes({ guide, doc, lines, activate, edit, active, resolve, review, lookup, focusTarget, connected, reattach, keys, plan }: RailProps) {
+const NoteEntry = React.memo(function NoteEntry({ mark, lines, current, expanded, conflict, actions, locked, canAsk }: {
+  mark: Mark; lines: Paragraph[]; current: boolean; expanded: boolean; conflict: boolean
+  actions: React.RefObject<RailProps>; locked: boolean; canAsk: boolean
+}) {
+  return <section data-entry={mark.id} className={'entry ' + mark.type + (current ? ' current' : '')}>
+    <div className="row entry-top">{mark.retained ? <span className="meta">保留资料</span> : <Tag kind={mark.type}/>}
+      <span className="meta">{lineLabel(lines, mark)}</span>
+      <span className="grow"/>
+      {!locked && !mark.anchor.orphaned && vocabularyKind(mark) &&
+        <IconButton label="本地查词" icon={BookOpen} onClick={() => actions.current.lookup(mark)}/>}
+      {expanded && <IconButton label={mark.resolved ? '重新打开' : '标为已解决'} active={mark.resolved} icon={CircleCheck} onClick={() => actions.current.resolve(mark)}/>}
+      <IconButton label={mark.review ? '移出复习' : '加入复习'} active={mark.review} icon={BookmarkPlus} onClick={() => actions.current.review(mark)}/>
+      <IconButton label="编辑标注" icon={Pencil} onClick={() => actions.current.edit(mark)}/>
+    </div>
+    {(mark.also || conflict) && <div className="row also-tags">
+      {kindsOf(mark).slice(1).map(k => <Tag key={k} kind={k}/>)}
+      {conflict && <span className="meta">同处旧记录 · 请核对</span>}
+    </div>}
+    <button className="excerpt" lang="en" title="定位到原文" onClick={() => actions.current.activate(mark)}>
+      {mark.anchor.quote.slice(0, 600)}
+    </button>
+    {!locked && mark.vocabulary?.gloss && <p className="own-gloss">{mark.vocabulary.gloss}</p>}
+    {mark.interpretation && <p className="own"><CornerDownRight size={13}/>{mark.interpretation}</p>}
+    {mark.note && <p className="personal">{mark.note}</p>}
+    {mark.anchor.orphaned ? <button className="link small" onClick={() => actions.current.reattach(mark)}><LocateFixed size={13}/>重新关联原文</button> :
+      canAsk && current && <button className="link small" onClick={() => actions.current.focusTarget(mark)}><Feather size={13}/>问伴读</button>}
+  </section>
+})
+
+function Notes(props: RailProps) {
+  const { guide, doc, lines, active, connected, keys, plan } = props
+  const locked = examLocked(doc.task)
+  // Reader callbacks capture the current layout and selection. Keep them fresh
+  // for events without repainting every unchanged entry on each interaction.
+  const actions = useRef(props)
+  React.useLayoutEffect(() => { actions.current = props })
   const [filter, setFilter] = useState<Kind | 'all'>('all')
   const [stage, setStage] = useState('all')
   const [expanded, setExpanded] = useState(false)
@@ -103,29 +140,9 @@ function Notes({ guide, doc, lines, activate, edit, active, resolve, review, loo
     <div className="rail-scroll">
       {guide}
       {matches.length === 0 && <div className="empty">没有匹配的标注。<button className="link" onClick={() => { setStage('all'); setFilter('all') }}>清除筛选</button></div>}
-      {matches.map(mark => <section key={mark.id} data-entry={mark.id} className={'entry ' + mark.type + (active === mark.id ? ' current' : '')}>
-        <div className="row entry-top">{mark.retained ? <span className="meta">保留资料</span> : <Tag kind={mark.type}/>}
-          <span className="meta">{lineLabel(lines, mark)}</span>
-          <span className="grow"/>
-          {!examLocked(doc.task) && !mark.anchor.orphaned && vocabularyKind(mark) &&
-            <IconButton label="本地查词" icon={BookOpen} onClick={() => lookup(mark)}/>}
-          {expanded && <IconButton label={mark.resolved ? '重新打开' : '标为已解决'} active={mark.resolved} icon={CircleCheck} onClick={() => resolve(mark)}/>}
-          <IconButton label={mark.review ? '移出复习' : '加入复习'} active={mark.review} icon={BookmarkPlus} onClick={() => review(mark)}/>
-          <IconButton label="编辑标注" icon={Pencil} onClick={() => edit(mark)}/>
-        </div>
-        {(mark.also || conflicts.has(keyOf(mark.anchor))) && <div className="row also-tags">
-          {kindsOf(mark).slice(1).map(k => <Tag key={k} kind={k}/>)}
-          {conflicts.has(keyOf(mark.anchor)) && <span className="meta">同处旧记录 · 请核对</span>}
-        </div>}
-        <button className="excerpt" lang="en" title="定位到原文" onClick={() => activate(mark)}>
-          {mark.anchor.quote.slice(0, 600)}
-        </button>
-        {!examLocked(doc.task) && mark.vocabulary?.gloss && <p className="own-gloss">{mark.vocabulary.gloss}</p>}
-        {mark.interpretation && <p className="own"><CornerDownRight size={13}/>{mark.interpretation}</p>}
-        {mark.note && <p className="personal">{mark.note}</p>}
-        {mark.anchor.orphaned ? <button className="link small" onClick={() => reattach(mark)}><LocateFixed size={13}/>重新关联原文</button> :
-          connected && !examLocked(doc.task) && doc.reading.assistance === 'passive' && active === mark.id && <button className="link small" onClick={() => focusTarget(mark)}><Feather size={13}/>问伴读</button>}
-      </section>)}
+      {matches.map(mark => <NoteEntry key={mark.id} mark={mark} lines={lines} current={active === mark.id}
+        expanded={expanded} conflict={conflicts.has(keyOf(mark.anchor))} actions={actions}
+        locked={locked} canAsk={connected && !locked && doc.reading.assistance === 'passive'}/>)}
     </div>
     <footer className="note-summary row">
       {matches.length} 条标注
@@ -134,13 +151,26 @@ function Notes({ guide, doc, lines, activate, edit, active, resolve, review, loo
   </>
 }
 
+export function NewReply() {
+  return <span className="new-reply" title="有新回复" aria-label="有新回复" role="img"/>
+}
+
+function questionLabel(item: Feedback) {
+  const origin = feedbackOrigin(item)
+  if (origin === 'automatic' || origin === 'vocabulary') return item.question
+  if (origin === 'unknown') return '历史问题 · ' + item.question
+  return (item.parentId ? '追问' : '我') + ' · ' + item.question
+}
+
 export function Advice({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false)
-  const preview = text.length > 105 ? text.match(/^.{8,96}?[。！？!\n]/su)?.[0] : undefined
-  const summary = preview || (text.length > 125 ? Array.from(text).slice(0, 90).join('') + '…' : null)
+  const summary = text.length > 70 || text.includes('\n')
+    ? text.match(/^.{1,70}?[。！？!?]/u)?.[0] || '长回复已保存，请展开查看。'
+    : null
   return <>
     <p className="advice">{expanded || !summary ? text : summary}</p>
-    {summary && <button className="link small details" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+    {summary && <button className="link small details" title="查看已保存的回复，不发送新请求"
+      aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {expanded ? '收起详解' : '展开原答'}<ChevronDown size={13}/>
     </button>}
   </>
@@ -167,7 +197,7 @@ function CoachPanel({ doc, lines, connected, target, focusTarget, activate, plan
       </div>}
       {enabled && !last && !busy && <div className="coach-info">
         <Feather size={22}/><h3>这句话，值得停下来吗？</h3>
-        <p>圈出卡住你的地方，或直接问最近的标注。伴读会先说明它和阅读目标的关系，再给一条线索。</p>
+        <p>选中原文按 Q，或在下方问最近的标注。先看一条原文线索，展开原答不另用额度。</p>
         <button className="link" onClick={plan}>调整阅读目标</button>
       </div>}
       {busy && <div className="waiting" role="status"><span>{pendingQuestion}</span><p>正在阅读上下文…</p></div>}
@@ -177,13 +207,13 @@ function CoachPanel({ doc, lines, connected, target, focusTarget, activate, plan
           <span className="meta">{lineLabel(lines, item)}</span>
         </div>
         <button className="excerpt" lang="en" disabled={item.anchor.orphaned} onClick={() => activate(item)}>{item.anchor.quote.slice(0, 500)}</button>
-        {item.question && <p className="asked">{item.parentId ? '追问' : '我'} · {item.question}</p>}
+        {item.question && <p className="asked">{questionLabel(item)}</p>}
         <Advice text={item.message}/>
         <div className="row">
           {enabled && !item.anchor.orphaned && <button className="link small" onClick={() => { focusTarget(item); input.current?.focus() }}>
             <CornerDownRight size={14}/>{target.parentId === item.id ? '正在追问' : '追问'}
           </button>}
-          <span className="grow"/><span className="meta">{item.source === 'assistant' ? '会话回复' : '页边批注'} {last - i}</span>
+          <span className="grow"/><span className="meta">{item.source === 'assistant' ? '问答回复' : '页边批注'} {last - i}</span>
         </div>
       </section>)}
     </div>
@@ -205,7 +235,7 @@ function CoachPanel({ doc, lines, connected, target, focusTarget, activate, plan
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
           }}/>
         <div className="row">
-          <span className="meta">DSH · 按需调用</span><span className="grow"/>
+          <span className="meta">{target.parentId ? '发送追问会另用 DSH 额度' : '发送将使用 DSH 额度'} · 宿主不支持直连时使用本篇会话</span><span className="grow"/>
           {busy ? <IconButton label="停止回答" icon={Square} onClick={cancel}/> :
             <IconButton label="发送问题" type="submit" className="send" icon={question.trim() ? ArrowUp : Send} disabled={!question.trim()}/>}
         </div>
@@ -237,6 +267,7 @@ export function Rail(props: RailProps) {
       </button>
       <button className={tab === 'coach' ? 'chosen' : ''} aria-pressed={tab === 'coach'} onClick={() => setTab('coach')}>
         伴读{!locked && doc.feedback.length > 0 ? <span className="count">{doc.feedback.length}</span> : <Feather size={14}/>}
+        {props.unread && <NewReply/>}
       </button>
       <span className="grow"/><IconButton icon={X} label="收起页边栏" onClick={hide}/>
     </header>

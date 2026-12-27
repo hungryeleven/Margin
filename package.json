@@ -21,6 +21,8 @@
     "dist/host.js",
     "dist/client.js",
     "dist/tutor.js",
+    "resources/dictionary/ecdict-full.bin",
+    "resources/dictionary/NOTICE.md",
     "cordis.patch.yml",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { ArrowUp, Bookmark, BookOpen, Check, ChevronDown, CircleHelp, Clock3, Download, Ellipsis, Feather, FilePen,
   BookCheck, Eye, EyeOff, ListChecks, PanelRight, Pause, Play, Plus, Redo2, SlidersHorizontal, Undo2, X } from 'lucide-react'
 import { marksAt, vocabularyKind, type LabelAction } from '../core/marks.ts'
-import { toggleMark, editMark, kinds, modeLabels, now, recent, removeMark, reviewLabels, uid, type Feedback, type Mark, type ReviewKind, type Task } from '../core/model.ts'
+import { toggleMark, editMark, kinds, modeLabels, readingMode, now, recent, removeMark, reviewLabels, uid, type Feedback, type Mark, type ReviewKind, type Task } from '../core/model.ts'
 import { countWords, joinAnchors, paragraphAt, paragraphs, partsOf, sameLocation, type Anchor } from '../core/text.ts'
 import type { Target } from '../core/port.ts'
 import { useAssistant, useProgress } from './hooks.ts'
@@ -13,7 +13,7 @@ import { sampleText } from './sample.ts'
 import { Brand, download, elapsed, IconButton, useOutside, type Preferences } from './ui.tsx'
 import { EditDialog, Help, LayoutMenu, loadControls, Plan, TypeMenu, type Layout, type MarkChange } from './Settings.tsx'
 import { isMark, Paper, SelectionMenu, SelectionTray, type Bubble } from './Paper.tsx'
-import { Rail, type Tab } from './Rail.tsx'
+import { NewReply, Rail, type Tab } from './Rail.tsx'
 import { Shore } from './Shore.tsx'
 import { Inline, type InlineThread } from './Inline.tsx'
 import { Finish } from './Finish.tsx'
@@ -21,11 +21,12 @@ import { completed, setBookmark } from '../core/reading.ts'
 import { TimeDialog } from './Time.tsx'
 import { DefinitionCard, lookUpMark, type WordCard } from './Definition.tsx'
 import { studyBatch, vocabularyQuestion } from '../core/wordReview.ts'
-import { AutoDialog, useAutomatic } from './Automatic.tsx'
+import { AutoDialog, autoGuide, useAutomatic } from './Automatic.tsx'
 import { confirmedQuestions, QuestionDialog, type QuestionsDraft } from './Questions.tsx'
 import { addEvidence, currentQuestion, examLocked, switchQuestion } from '../core/questions.ts'
 import { TaskPanel, type TaskActions } from './TaskPanel.tsx'
 
+const splitWidth = 1160
 const noFeedback: Feedback[] = []
 function initialLayout(session: ReadingSession): Layout {
   const saved = preference('layout.' + session.id)
@@ -104,8 +105,8 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
   const [tab, setTab] = useState<Tab>(layout === 'task' ? 'task' : 'notes')
   const [notice, setNotice] = useState('')
   const [width, setWidth] = useState(0)
-  const narrow = width > 0 && width < 870
-  const split = width >= prefs.width + 850
+  const narrow = width > 0 && width < splitWidth
+  const split = width >= splitWidth
   const taskOpen = layout === 'task'
   const separateTask = taskOpen && split
   const combined = taskOpen && !split
@@ -116,7 +117,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
   const root = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const { seconds, running, idle, begin, pause, correct, restart } = useProgress(session, area, lines)
+  const { seconds, running, idle, begin, pause, correct, restart, single } = useProgress(session, area, lines)
   const timerLabel = running ? '暂停计时' : reading.startedAt || seconds ? '继续计时' : '开始阅读'
   const markPlace = useCallback((start: number) => {
     const remove = start === session.doc.reading.bookmark
@@ -148,6 +149,35 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
   }, [inLibrary])
   const showPanel = panel && !focus
   const visibleTab = combined ? tab : tab === 'task' ? 'notes' : tab
+  const [unread, setUnread] = useState(false)
+  const viewingCoach = showPanel && visibleTab === 'coach'
+  useEffect(() => {
+    if (viewingCoach || locked) setUnread(false)
+  }, [viewingCoach, locked])
+  useLayoutEffect(() => {
+    const viewport = area.current
+    const drawer = root.current?.querySelector<HTMLElement>('.compact > .rail')
+    if (!viewport || !drawer || !reading.selection) return
+    const place = () => {
+      const held = visibleAnchor(viewport, lines, reading.selection!)
+      if (!held) return
+      const box = viewport.getBoundingClientRect()
+      const above = held.first.top - box.top - 10
+      const below = box.bottom - held.last.bottom - 10
+      // Prefer the bottom. A low selection can leave more usable space above it.
+      const top = below < box.height * .44 && above > below
+      drawer.classList.toggle('above-selection', top)
+      drawer.style.maxHeight = Math.max(145, top ? above : below) + 'px'
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(viewport)
+    return () => {
+      observer.disconnect()
+      drawer.classList.remove('above-selection')
+      drawer.style.removeProperty('max-height')
+    }
+  }, [showPanel, narrow, reading.selection, lines])
   useLayoutEffect(() => {
     const desk = root.current
     if (!desk) return
@@ -217,21 +247,23 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
       setActive(mark.id)
       setPinned({ anchor: mark.anchor, annotationId: mark.id, parentId: null })
       if (area.current) jump(area.current, lines, mark.anchor.start)
-      if (root.current && root.current.clientWidth < 870) setPanel(false)
+      if (root.current && root.current.clientWidth < splitWidth) setPanel(false)
     })
     return () => { current = false }
   }, [destination, session, lines])
+  function flagReply() {
+    if (viewingCoach) return
+    positions.current.coach = 0
+    setUnread(true)
+  }
   function arrive(item: Feedback) {
     if (examLocked(session.doc.task)) return
     if (wordTurn && item.turnId === wordTurn) {
       setWordTurn(undefined)
-      if (popup !== 'finish') toast('集中查词已保存 · 可从伴读栏或阅读总结查看')
+      if (popup !== 'finish') flagReply()
       return
     }
-    if (automatic.accept(item.turnId)) {
-      toast('智能伴读 · ' + item.message.slice(0, 75) + (item.message.length > 75 ? '…' : ''))
-      return
-    }
+    if (automatic.accept(item.turnId)) return flagReply()
     const sent = awaiting.current
     if (sent && sent.turnId === item.turnId) {
       awaiting.current = null
@@ -240,8 +272,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
           setInline({ ...inline, reply: item })
           return
         }
-        toast('伴读已回复 · 可在伴读栏查看')
-        return
+        return flagReply()
       }
       if (!assistant.question && sent.target.annotationId === currentTarget.annotationId &&
           sent.target.parentId === currentTarget.parentId && sameLocation(sent.target.anchor, currentTarget.anchor)) {
@@ -249,7 +280,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
         setPinned({ anchor: item.anchor, parentId: item.id, annotationId: item.annotationId })
       }
     }
-    if (!showPanel || tab !== 'coach') toast('有一条新的伴读批注')
+    flagReply()
   }
   const assistant = useAssistant(session, arrive, locate, () => {
     setReview(false)
@@ -328,13 +359,11 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
     const adjust = () => {
       const w = node.clientWidth
       if (!w) return
-      const small = w < 870
+      const small = w < splitWidth
       setWidth(w)
       if (small !== compact) {
         if (small) setPanel(false)
-        else if (compact || initialLayout(session) === 'task' && w < prefs.width + 850) {
-          setPanel(initialLayout(session) === 'task' && w < prefs.width + 850 || preference('rail') !== 'closed')
-        }
+        else if (compact) setPanel(preference('rail') !== 'closed')
         compact = small
       }
       if (!node.querySelector('.quick-note')) setBubble(undefined)
@@ -623,7 +652,9 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
   }, [])
 
   const compactTitle = reading.progress > .07
-  const percent = Math.round(reading.progress * 100)
+  // A single screen shows everything at once; its scroll ratio of zero is not a reading progress.
+  const percent = single ? 100 : Math.round(reading.progress * 100)
+  const progressLabel = single ? '全文一屏' : percent + '%'
   const layers = bubble?.ids ? [...annotations, ...feedback].filter(i => bubble.ids!.includes(i.id)) : []
   const bubbleMark = bubble?.anchor && !bubble.ids
     ? marksAt(annotations, bubble.anchor).find(m => !bubble.targetId || m.id === bubble.targetId) : undefined
@@ -635,11 +666,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
     <p>{canAsk ? <>需要线索时，选中原文按 <kbd>Q</kbd> 提问。</> :
       '标出生词后，点标注旁的书本图标查本地词典。'}</p>
   </section>
-  // Use the same reference column with or without either rail. Only shift
-  // left when the remaining right margin can no longer accommodate the rails.
-  const idealX = Math.max(68, (width - 350 - prefs.width) / 2, width - 350 - 400 - 160 - prefs.width)
-  const style = { '--size': prefs.size + 'px', '--leading': prefs.leading, '--measure': prefs.width + 'px',
-    '--origin': idealX + 'px', '--reader-width': width + 'px' } as React.CSSProperties
+  const style = { '--size': prefs.size + 'px', '--leading': prefs.leading, '--measure': prefs.width + 'px' } as React.CSSProperties
 
   return <div className={'reader font-' + prefs.font + (focus ? ' focused' + (unpainted ? ' unpainted' : '') : '') + (showPanel ? ' with-panel' : '')}
     style={style} ref={root} inert={inLibrary}
@@ -661,7 +688,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
       <div className="grow"/>
       {connected && !automatic.state &&
         <button className="auto-start row" disabled={!automatic.allowed} aria-label="本篇智能伴读设置"
-          title={automatic.allowed ? '限次合并新标生词。单次提问请按 Q，读后可集中查词。' :
+          title={automatic.allowed ? autoGuide :
             locked ? '严格考试交卷后才可开启' : done ? '本篇已读完，可在再次阅读时开启' : '需启用按需伴读'}
           onClick={() => setPopup('auto')}><Feather size={15}/><span>智能伴读 · </span>关</button>}
       {automatic.state && <button className="auto-stop row" aria-label="关闭智能伴读" title="关闭智能伴读并清空待发送生词"
@@ -709,7 +736,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
       <button onClick={cancelSelection}>取消</button>
       <button disabled={!reading.selection} onClick={() => reading.selection && attach(reading.selection)}>保存调整</button>
     </div>}
-    <div className={'desk' + (separateTask && !showPanel ? ' single-task' : '')}
+    <div className={split ? 'desk split' : 'desk compact'}
       onScrollCapture={e => {
         const target = e.target as HTMLElement
         if (!target.classList.contains('rail-scroll')) return
@@ -732,7 +759,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
               <div className="kicker"><i/>{sample ? '示例阅读' : '我的阅读'}<span> / </span>{sample ? 'FIELD NOTES' : 'READING'}</div>
               <h1 lang="en" className={title.length > 70 ? 'long-title' : ''}>{title}</h1>
               <div className="row metadata">
-                <button className="mode" onClick={plan}>{modeLabels[reading.mode]}<ChevronDown size={12}/></button>
+                <button className="mode" onClick={plan}>{modeLabels[readingMode(reading.mode)]}<ChevronDown size={12}/></button>
                 <span className="meta-sep"/><span>{words.toLocaleString()} 词</span><span className="meta-sep"/>
                 <span>约 {Math.max(1, Math.ceil(words / 155))} 分钟</span>
               </div>
@@ -764,7 +791,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
           <IconButton icon={X} label="收起题目栏" onClick={toggleQuestions}/></header>
         <TaskPanel doc={doc} actions={taskActions} lines={lines}/>
       </aside>}
-      {showPanel && <Rail {...{ doc, lines, active, setTab, edit, connected, plan, focusTarget, exportFile }}
+      {showPanel && <Rail {...{ doc, lines, active, setTab, edit, connected, plan, focusTarget, exportFile }} unread={unread && !locked}
         tab={visibleTab} guide={guide} positions={positions.current} task={combined ? taskActions : undefined} keys={controls.keys}
         hide={() => togglePanel(false)} activate={selectItem}
         resolve={m => session.update(editMark(session.doc, m.id, { resolved: !m.resolved }), { undoable: true })}
@@ -797,7 +824,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
         taskActions.visit(lastVisit)
         setLastVisit(undefined)
       }}>上次浏览</button>}
-      <span className="meta-sep"/><span className="percent">{percent}%</span>
+      <span className="meta-sep"/><span className="percent" title={single ? '全文在一屏内显示，无需滚动' : '按滚动位置估算的浏览进度'}>{progressLabel}</span>
       {done && <button className="link small" onClick={finish}>已完成 · 总结</button>}
       {!focus && !showPanel && !separateTask && problem && <button className="link small" onClick={() => switchLayout('task')}>第 {problem.number} 题</button>}
       {assistant.busy && !inline && !requestingReview && (!showPanel || tab !== 'coach') &&
@@ -805,7 +832,9 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
       <span className="grow"/>
       <span className="sync">{!dirty && <Check size={14}/>} {error ? '保存失败' : dirty ? '保存中…' : '已保存到本地'}</span>
       <IconButton label="查看快捷键" icon={CircleHelp} onClick={showHelp}/>
-      {!showPanel && <button className="link small" onClick={() => focusTarget()}><Feather size={14}/>伴读</button>}
+      {!showPanel && <button className="link small" onClick={() => unread && !locked ? reveal('coach') : focusTarget()}>
+        <Feather size={14}/>伴读{unread && !locked && <NewReply/>}
+      </button>}
       </>}
     </footer>
     {bubble && !inline && (controls.menu !== 'hidden' || bubble.ids || bubble.explicit) &&
@@ -818,7 +847,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
     {popup === 'questions' && <QuestionDialog task={task} close={close} save={saveQuestions}/>}
     {popup === 'auto' && <AutoDialog close={close} start={automatic.start}/>}
     {popup === 'timer' && <TimeDialog {...{ doc, seconds, correct, close }}/>}
-    {popup === 'finish' && <Finish {...{ doc, seconds, connected, close, complete }} cancel={cancelAnswer}
+    {popup === 'finish' && <Finish {...{ doc, seconds, connected, close, complete }} single={single} cancel={cancelAnswer}
       analyzing={!!wordTurn && assistant.busy && assistant.pendingQuestion === vocabularyQuestion} analyze={analyze}
       reviewing={requestingReview && assistant.busy} busy={assistant.busy} error={error || assistant.error}
       resume={() => { try { restart(); clear(); setLastVisit(undefined); close() } catch (e) { toast(errorText(e)) } }} change={self => session.update({ ...session.doc,
@@ -827,7 +856,7 @@ export function Reader({ session, inLibrary, destination, prefs, changePrefs, op
     {typeof popup === 'object' && <EditDialog {...popup} close={close} save={saveEdit} remove={remove}
       adjust={m => { close(); setReattach({ original: popup.mark!, draft: m }); saveSelection(m.anchor); setAdding(false); if (narrow) setPanel(false) }}/>}
     {popup === 'help' && <Help close={close} connected={connected} controls={controls}/>}
-    {popup === 'plan' && <Plan reading={reading} controls={controls} close={close} save={(patch, settings) => {
+    {popup === 'plan' && <Plan reading={reading} task={task} controls={controls} close={close} save={(patch, settings) => {
       setControls(settings)
       session.update({ ...session.doc, reading: { ...session.doc.reading, ...patch } })
       assistant.clearError(); close()

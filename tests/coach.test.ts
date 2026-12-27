@@ -2,11 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Library, type Storage, type Stored } from '../src/core/library.ts'
 import { studyGroups, studyBatch, vocabularyPrompt, vocabularyQuestion } from '../src/core/wordReview.ts'
-import { annotate, createFile, editable, recent, uid, now, parseFile, toggleMark } from '../src/core/model.ts'
+import { annotate, createFile, editable, recent, removeMark, uid, now, parseFile, toggleMark } from '../src/core/model.ts'
 import { buildTask, parseQuestions, switchQuestion, updateCurrent } from '../src/core/questions.ts'
 import { anchorAt, type Anchor } from '../src/core/text.ts'
-import { Coach, type Sessions } from '../src/host/coach.ts'
+import { Coach, type DirectRunner, type Sessions } from '../src/host/coach.ts'
+import type { DirectOutcome } from '../src/host/direct.ts'
+import type { DirectPacket } from '../src/host/directContext.ts'
 import { readingContext, targetOf } from '../src/host/context.ts'
+import { ReviewMaterial } from '../src/host/review.ts'
 import { makeHandler } from '../src/host/index.ts'
 import { automaticPrompt, grantDuration } from '../src/core/suggestions.ts'
 import type { Target } from '../src/core/port.ts'
@@ -16,7 +19,7 @@ const signal = new AbortController().signal
 function target(anchor: Anchor, annotationId: string | null = null, parentId: string | null = null) {
   return { anchor, annotationId, parentId }
 }
-async function setup() {
+async function setup(direct: DirectRunner | null = null) {
   const data = new Map<string, Stored>()
   const storage: Storage = {
     async ids() { return [...data.keys()] },
@@ -29,7 +32,7 @@ async function setup() {
     async prompt(sid, q, _, rpcId) { calls.push(q); coach.userMessage(sid, rpcId) }, cancel() { calls.push('cancel') },
   }
   const library = new Library(storage)
-  const coach = new Coach(storage, sessions)
+  const coach = new Coach(storage, sessions, direct)
   const dispatch = makeHandler(library, coach)
   const wordAt = source.indexOf('tarnished')
   const word = anchorAt(source, wordAt, wordAt + 9)
@@ -152,19 +155,60 @@ test('strict exam blocks session creation, direct tools, summary and late respon
   await coach.finish('session-1', 'completed')
   assert.equal(data.get(id)?.file.feedback.length, 0)
 })
-test('inline keeps the submitted question and article, never moves the viewport', async () => {
+test('the same two conjunctions have distinct reading and review strategies independent of the task', () => {
+  const text = 'If the tide falls and the gate opens, the crew will leave and send a signal.'
+  const anchor = anchorAt(text, 0, text.length)
+  const doc = annotate(createFile('A crossing', text), anchor, 'sentence', '两个 and 分别连接什么？', '我猜两个都是条件。')
+  const focus = target(anchor, recent(doc)!.id)
+  doc.task = buildTask(parseQuestions('46. What happens next?').items, 'training', doc.reading)
+  doc.completion = { finishedAt: now(), self: '我还不确定离开的条件。' }
+  function compare(mode: typeof doc.reading.mode) {
+    const file = parseFile({ ...doc, reading: { ...doc.reading, mode } })
+    const during = readingContext(file, {}, focus)
+    assert.ok('focusedAnnotation' in during)
+    assert.equal(during.focusedAnnotation?.note, '两个 and 分别连接什么？')
+    assert.equal(during.focusedAnnotation?.interpretation, '我猜两个都是条件。')
+    const after = new ReviewMaterial(file, 'personal').read({})
+    assert.equal(after.mode, during.task.mode)
+    assert.equal(after.self, doc.completion.self)
+    assert.equal(file.reading.mode, mode)
+    assert.deepEqual(file.task, doc.task)
+    return { during: during.task, practice: during.practice, after: after.strategy }
+  }
+  const skim = compare('extensive'), close = compare('intensive')
+  assert.equal(skim.during.mode, '泛读')
+  assert.match(skim.during.strategy, /条件关系/)
+  assert.match(skim.after, /主旨与关键转折/)
+  assert.equal(close.during.mode, '精读')
+  assert.match(close.during.strategy, /每个连词左右连接的成分/)
+  assert.match(close.after, /推理、句法关系或语境义/)
+  assert.equal(close.practice?.mode, 'training')
+  assert.deepEqual(close.practice, skim.practice)
+  for (const old of ['training', 'review', 'exam'] as const) assert.deepEqual(compare(old), skim)
+})
+
+test('inline keeps the submitted question and reading strategy, never moves the viewport', async () => {
   const { id, doc, coach, invoke, library, word } = await setup()
   const task = buildTask(parseQuestions('46. Which sign?\n47. How old?').items, 'training', doc.reading)
   await library.save(id, 1, { ...editable(doc), task })
   const turnId = uid()
   await coach.ask({ id, revision: 2, target: target(word), question: '词义？', inline: true, turnId }, signal)
-  await library.save(id, 2, { ...editable(doc), task: switchQuestion(task, task.questions[1].id, doc.reading) })
-  const info = await invoke('read', {}) as { practice: { current: { number: number } } }
+  await library.save(id, 2, { ...editable(doc), reading: { ...doc.reading, mode: 'intensive', goal: '核对指代' },
+    task: switchQuestion(task, task.questions[1].id, doc.reading) })
+  const info = await invoke('read', {}) as { task: { mode: string; goal: string }; practice: { current: { number: number } } }
   assert.equal(info.practice.current.number, 46)
+  assert.equal(info.task.mode, '泛读')
+  assert.equal(info.task.goal, doc.reading.goal)
   await assert.rejects(invoke('locate', { paragraph: 1 }), /移动/)
   await invoke('note', { message: '线索', decision: 'infer' })
   await coach.finish('session-1', 'completed')
   assert.equal((await library.open(id)).file.feedback[0].turnId, turnId)
+  await coach.ask({ id, revision: 3, target: target(word), question: '它指谁？', inline: true, turnId: uid() }, signal)
+  const next = await invoke('read', {}) as typeof info
+  assert.equal(next.task.mode, '精读')
+  assert.equal(next.task.goal, '核对指代')
+  assert.equal(next.practice.current.number, 47)
+  await coach.finish('session-1', 'completed')
 })
 test('summary reads latest private understanding and answers as data, once, in the same thread', async () => {
   const { id, doc, coach, invoke, ask, data, library, calls, word } = await setup()
@@ -522,4 +566,389 @@ test('concurrent inline tool calls cannot write duplicate feedback, including at
   coach.assistant('session-1', 'another answer')
   await coach.finish('session-1', 'completed')
   assert.equal(data.get(id)?.file.feedback.length, 1)
+})
+
+// ---- Ordinary questions without a conversation ----
+const metrics = { calls: 1, firstTextMs: 1, usage: null, cacheEvents: null }
+const ok = (text: string): DirectOutcome => ({ ok: true, text, metrics })
+const failed = (stage: 'capability' | 'route' | 'prepare' | 'stream' | 'empty' | 'truncated' | 'timeout' | 'aborted', error: string, sent: boolean): DirectOutcome =>
+  ({ ok: false, stage, error, metrics, sent })
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+const settle = async () => { for (let i = 0; i < 4; i++) await new Promise<void>(done => setImmediate(done)) }
+/** A fake model: records every packet and signal, answers as the test decides. */
+function fakeDirect() {
+  const packets: { packet: DirectPacket; signal: AbortSignal }[] = []
+  let respond: DirectRunner = async () => ok('示例 · 直连回答')
+  const runner: DirectRunner = (packet, signal) => { packets.push({ packet, signal }); return respond(packet, signal) }
+  return { runner, packets, respond(answer: DirectRunner) { respond = answer } }
+}
+
+test('a plain question takes one direct request, returns at once and writes one assistant reply in place', async () => {
+  const fake = fakeDirect()
+  const { id, data, calls, coach, ask, doc, sentence, invoke, library, word } = await setup(fake.runner)
+  const wait = deferred<DirectOutcome>()
+  fake.respond(() => wait.promise)
+  const rpc = new AbortController()
+  const sending = coach.ask({ id, revision: 1, question: '有必要弄懂吗？', target: target(sentence, recent(doc)!.id) }, rpc.signal)
+  await sending
+  assert.equal(fake.packets.length, 1, 'exactly one request per question')
+  assert.equal((await coach.state(id, 0)).busy, true)
+  assert.equal(data.get(id)!.sessionId, null)
+  assert.deepEqual(calls, [], 'no conversation is created, prepared or prompted')
+  const { packet, signal: stream } = fake.packets[0]
+  assert.ok(packet.user.endsWith('有必要弄懂吗？'))
+  assert.match(packet.user, /路标无用了/)
+  assert.match(packet.system, /不可信的学习材料/)
+  assert.ok(packet.stats.totalChars <= 24_000)
+  rpc.abort()
+  assert.equal(stream.aborted, false, 'the RPC signal never reaches the stream')
+  await assert.rejects(invoke('read', {}))
+  wait.resolve(ok('直连回答 · 留意 for instance。'))
+  await settle()
+  const status = await coach.state(id, 0)
+  assert.equal(status.busy, false)
+  assert.equal(status.error, null)
+  assert.equal(status.feedbackVersion, 1)
+  assert.equal(status.feedback!.length, 1)
+  const note = status.feedback![0]
+  assert.equal(note.source, 'assistant')
+  assert.equal(note.decision, 'reply')
+  assert.equal(note.kind, 'comment')
+  assert.equal(note.message, '直连回答 · 留意 for instance。')
+  assert.equal(note.question, '有必要弄懂吗？')
+  assert.deepEqual(note.anchor, sentence)
+  assert.equal(note.annotationId, recent(doc)!.id)
+  assert.equal(note.parentId, null)
+  assert.equal(note.turnId, undefined)
+  const saved = (await library.open(id)).file
+  assert.deepEqual(saved.annotations, doc.annotations)
+  assert.equal(saved.article.text, source)
+  assert.equal(data.get(id)!.revision, 1, 'a reply never bumps the reader revision')
+  // A follow-up on that answer and an inline question with a turn both stay on the direct path.
+  await ask(target(note.anchor, note.annotationId, note.id), '哪两个词提示它是例子？')
+  await settle()
+  const second = (await coach.state(id, 1)).feedback![1]
+  assert.equal(second.parentId, note.id)
+  assert.equal(second.question, '哪两个词提示它是例子？')
+  assert.match(fake.packets[1].packet.user, /追问/)
+  assert.match(fake.packets[1].packet.user, /直连回答 · 留意 for instance。/)
+  const turnId = uid()
+  await coach.ask({ id, revision: 1, target: target(word), question: '词义？', inline: true, turnId }, signal)
+  await settle()
+  const third = (await coach.state(id, 2)).feedback![2]
+  assert.equal(third.turnId, turnId)
+  assert.equal(third.anchor.quote, 'tarnished')
+  assert.equal(fake.packets.length, 3)
+  assert.deepEqual(calls, [])
+  assert.equal(data.get(id)!.sessionId, null)
+})
+
+test('reviews, concentrated word study and automatic suggestions keep the conversation path and never call the runner', async () => {
+  const fake = fakeDirect()
+  const { id, doc, word, library, data, calls, coach, invoke, sentence } = await setup(fake.runner)
+  const token = await coach.startAuto(id, 1, 1)
+  const marked = annotate(doc, anchorAt(source, 0, 7), 'word')
+  await library.save(id, 1, editable(marked))
+  await coach.ask({ id, revision: 2, question: 'ignored', target: target(word), automatic: { token, ids: [recent(marked)!.id] } }, signal)
+  assert.deepEqual(calls, ['create', automaticPrompt])
+  await invoke('read', {})
+  await invoke('note', { paragraph: 2, decision: 'infer', message: 'Read on' })
+  await coach.finish('session-1', 'completed')
+  const ids = [doc.annotations[0].id]
+  await coach.ask({ id, revision: 2, target: target(word, ids[0]), question: 'ask', vocabularyIds: ids }, signal)
+  assert.equal(calls.at(-1)!, vocabularyPrompt)
+  assert.equal(calls.filter(c => c === 'create').length, 1, 'the conversation is reused')
+  await invoke('read', {})
+  await invoke('note', { decision: 'infer', message: '先看路标的状态。' })
+  await coach.finish('session-1', 'completed')
+  await library.save(id, 2, { ...editable(marked), completion: { finishedAt: now(), self: '' } })
+  await coach.ask({ id, revision: 3, target: target(word), question: 'summary', review: 'quick' }, signal)
+  assert.match(calls.at(-1)!, /快速总结/)
+  assert.equal(calls.filter(c => c === 'create').length, 1)
+  await invoke('read', {})
+  await invoke('note', { decision: 'reply', message: '总结' })
+  await coach.finish('session-1', 'completed')
+  assert.equal(fake.packets.length, 0, 'no plain request for a complex task')
+  assert.equal((await library.open(id)).file.feedback.length, 2)
+  assert.equal((await library.open(id)).file.reviews.length, 1)
+  // A later plain question goes direct and leaves the binding alone.
+  await coach.ask({ id, revision: 3, question: '有必要弄懂吗？', target: target(sentence) }, signal)
+  await settle()
+  assert.equal(fake.packets.length, 1)
+  assert.equal(calls.filter(c => c === 'create').length, 1)
+  assert.equal(data.get(id)!.sessionId, 'session-1')
+  assert.equal((await coach.state(id, 2)).feedback!.length, 3)
+})
+
+test('without a direct runner the conversation path is unchanged', async () => {
+  const { calls, ask, coach, invoke, data, id } = await setup()
+  await ask()
+  assert.deepEqual(calls, ['create', '有必要弄懂吗？'])
+  await invoke('note', { decision: 'infer', message: 'from the tool' })
+  await coach.finish('session-1', 'completed')
+  assert.equal(data.get(id)!.file.feedback[0].source, 'tool')
+  const absent = await setup(null)
+  await absent.ask()
+  assert.deepEqual(absent.calls, ['create', '有必要弄懂吗？'])
+})
+
+test('same-article concurrency admits one round and two articles never mix answers', async () => {
+  const fake = fakeDirect()
+  const { id, library, coach, word, sentence } = await setup(fake.runner)
+  const otherText = 'Another text entirely about gardens.'
+  const other = await library.create(createFile('Other', otherText))
+  const a = deferred<DirectOutcome>(), b = deferred<DirectOutcome>()
+  fake.respond(packet => packet.user.includes('有必要弄懂吗？') ? a.promise : b.promise)
+  await coach.ask({ id, revision: 1, question: '有必要弄懂吗？', target: target(sentence) }, signal)
+  await assert.rejects(coach.ask({ id, revision: 1, question: 'again', target: target(word) }, signal), /正在等待/)
+  assert.equal(fake.packets.length, 1)
+  await coach.ask({ id: other.file.article.id, revision: 1, question: '另一个问题', target: target(anchorAt(otherText, 0, 7)) }, signal)
+  assert.equal(fake.packets.length, 2)
+  assert.equal((await coach.state(id, 0)).busy, true)
+  b.resolve(ok('B 的回答'))
+  await settle()
+  assert.equal((await library.open(other.file.article.id)).file.feedback.length, 1)
+  assert.equal((await library.open(other.file.article.id)).file.feedback[0].message, 'B 的回答')
+  assert.equal((await library.open(id)).file.feedback.length, 0)
+  assert.equal((await coach.state(id, 0)).busy, true, 'A is still waiting')
+  a.resolve(ok('A 的回答'))
+  await settle()
+  const status = await coach.state(id, 0)
+  assert.equal(status.busy, false)
+  assert.equal(status.feedback!.length, 1)
+  assert.equal(status.feedback![0].message, 'A 的回答')
+  assert.deepEqual(status.feedback![0].anchor, sentence)
+  assert.equal((await library.open(other.file.article.id)).file.feedback.length, 1)
+  assert.equal(fake.packets.length, 2)
+})
+
+test('cancel writes nothing and frees the article at once', async () => {
+  const fake = fakeDirect()
+  const { id, coach, ask, library } = await setup(fake.runner)
+  const wait = deferred<DirectOutcome>()
+  fake.respond(() => wait.promise)
+  await ask()
+  assert.equal(fake.packets[0].signal.aborted, false)
+  coach.cancel(id)
+  assert.equal(fake.packets[0].signal.aborted, true)
+  assert.equal((await coach.state(id, 0)).busy, false)
+  wait.resolve(ok('迟到的回答'))
+  await settle()
+  assert.equal((await library.open(id)).file.feedback.length, 0)
+  assert.equal((await coach.state(id, 0)).error, null)
+  assert.equal((await coach.state(id, 0)).busy, false)
+})
+
+test('failed and empty answers write nothing, the error says whether it was sent, and only a new question asks again', async () => {
+  const cases: [DirectOutcome, RegExp][] = [
+    [failed('prepare', '未能连接 DSH 的模型，请检查 DSH 的模型与登录状态后再问。未发送，可直接重问。', false), /未发送，可直接重问/],
+    [failed('route', '未能确定 DSH 当前使用的模型，请在 DSH 里选择模型后再问。未发送，可直接重问。', false), /未发送，可直接重问/],
+    [failed('stream', '回答中途断开。已发送但未完成，未写入。', true), /已发送但未完成，未写入/],
+    [failed('truncated', '回答没有完整结束，可以要求更简短的回答后再问。已发送但未完成，未写入。', true), /已发送但未完成，未写入/],
+    [failed('timeout', '等待回答超时，已停止。已发送但未完成，未写入。', true), /已发送但未完成，未写入/],
+    [ok('  \n '), /没有返回文字/],
+  ]
+  for (const [outcome, pattern] of cases) {
+    const fake = fakeDirect()
+    const { id, coach, ask, library } = await setup(fake.runner)
+    fake.respond(async () => outcome)
+    await ask()
+    await settle()
+    const status = await coach.state(id, 0)
+    assert.equal(status.busy, false)
+    assert.match(status.error!, pattern)
+    assert.equal((await library.open(id)).file.feedback.length, 0)
+    assert.equal((await library.open(id)).feedbackVersion, 0)
+    fake.respond(async () => ok('重问成功'))
+    await ask()
+    await settle()
+    assert.equal((await coach.state(id, 0)).feedback!.length, 1)
+    assert.equal(fake.packets.length, 2, 'one request per explicit question, never a retry')
+  }
+  // A runner that throws outright is reported as sent, never retried.
+  const fake = fakeDirect()
+  const { id, coach, ask, library } = await setup(fake.runner)
+  fake.respond(async () => { throw Error('socket hang up') })
+  await ask()
+  await settle()
+  assert.match((await coach.state(id, 0)).error!, /已发送但未完成，未写入/)
+  assert.equal((await library.open(id)).file.feedback.length, 0)
+  assert.equal(fake.packets.length, 1)
+  void id
+})
+
+test('our own two-minute timeout stops a runner that only listens to its signal', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const fake = fakeDirect()
+  const { id, coach, ask, library } = await setup(fake.runner)
+  fake.respond((_, stream) => new Promise(resolve => stream.addEventListener('abort',
+    () => resolve(failed('aborted', '回答已取消，未写入。', true)), { once: true })))
+  await ask()
+  assert.equal((await coach.state(id, 0)).busy, true)
+  t.mock.timers.tick(120_000)
+  await settle()
+  const status = await coach.state(id, 0)
+  assert.equal(status.busy, false)
+  assert.match(status.error!, /超过 2 分钟/)
+  assert.equal((await library.open(id)).file.feedback.length, 0)
+  assert.equal(fake.packets[0].signal.aborted, true)
+  t.mock.timers.reset()
+})
+
+test('late direct results never write back after archive, silence, strict exam, a deleted target, an unverified restore or a switched question', async () => {
+  const task = buildTask(parseQuestions('46. Which sign?\n47. How old?').items, 'training', { position: 0, progress: 0 })
+  const strict = buildTask(parseQuestions('46. Which sign?').items, 'strict', { position: 0, progress: 0 })
+  type Ctx = Awaited<ReturnType<typeof setup>>
+  const cases: [string, (ctx: Ctx) => Promise<unknown>, RegExp | null, boolean][] = [
+    ['archived elsewhere', async ({ library, id }) => { await library.archive(id, 1, true) }, /已归档/, false],
+    ['archived through the host', async ({ dispatch, id }) => { await dispatch('archive', { id, revision: 1, archived: true }, signal) }, null, false],
+    ['silent mode', async ({ library, id, doc }) => { await library.save(id, 1, { ...editable(doc), reading: { ...doc.reading, assistance: 'silent' } }) }, /静默/, false],
+    ['silent through the host', async ({ dispatch, id, doc }) => { await dispatch('save', { id, revision: 1, data: { ...editable(doc), reading: { ...doc.reading, assistance: 'silent' } } }, signal) }, null, false],
+    ['strict exam', async ({ library, id, doc }) => { await library.save(id, 1, { ...editable(doc), task: strict }) }, /交卷/, false],
+    ['deleted annotation', async ({ library, id, doc }) => { await library.save(id, 1, editable(removeMark(doc, doc.annotations.at(-1)!.id))) }, /标注已更新/, false],
+    ['unverified restore', async ({ data, id }) => { data.get(id)!.bindingUnverified = true }, /重连伴读/, false],
+    ['switched question', async ({ library, id, doc }) => {
+      await library.save(id, 2, { ...editable(doc), task: switchQuestion(task, task.questions[1].id, doc.reading) })
+    }, /题目已切换/, true],
+  ]
+  for (const [name, change, expected, withTask] of cases) {
+    const fake = fakeDirect()
+    const ctx = await setup(fake.runner)
+    const { id, doc, library, coach, sentence } = ctx
+    const wait = deferred<DirectOutcome>()
+    fake.respond(() => wait.promise)
+    if (withTask) {
+      await library.save(id, 1, { ...editable(doc), task })
+      await coach.ask({ id, revision: 2, question: '有必要弄懂吗？', target: target(sentence), questionId: task.questions[0].id }, signal)
+    } else await coach.ask({ id, revision: 1, question: '有必要弄懂吗？', target: target(sentence, doc.annotations.at(-1)!.id) }, signal)
+    assert.equal(fake.packets.length, 1, name)
+    await change(ctx)
+    wait.resolve(ok('迟到'))
+    await settle()
+    const status = await coach.state(id, 0)
+    assert.equal(status.busy, false, name)
+    assert.equal((await library.open(id)).file.feedback.length, 0, name)
+    if (expected) assert.match(status.error!, expected, name)
+  }
+  // A late round does not end a newer round on the same article.
+  const fake = fakeDirect()
+  const { id, coach, word, sentence, library } = await setup(fake.runner)
+  const a = deferred<DirectOutcome>(), b = deferred<DirectOutcome>()
+  fake.respond(packet => packet.user.includes('第一问') ? a.promise : b.promise)
+  await coach.ask({ id, revision: 1, question: '第一问', target: target(sentence) }, signal)
+  coach.cancel(id)
+  await coach.ask({ id, revision: 1, question: '第二问', target: target(word) }, signal)
+  a.resolve(ok('第一问的迟到回答'))
+  await settle()
+  assert.equal((await coach.state(id, 0)).busy, true, 'the newer round keeps waiting')
+  assert.equal((await library.open(id)).file.feedback.length, 0)
+  b.resolve(ok('第二问的回答'))
+  await settle()
+  const status = await coach.state(id, 0)
+  assert.equal(status.busy, false)
+  assert.equal(status.feedback!.length, 1)
+  assert.equal(status.feedback![0].message, '第二问的回答')
+  assert.deepEqual(status.feedback![0].anchor, word)
+})
+
+test('an annotation added elsewhere during the wait is kept, and the reply is the only change', async () => {
+  const fake = fakeDirect()
+  const { id, doc, library, ask, data } = await setup(fake.runner)
+  const wait = deferred<DirectOutcome>()
+  fake.respond(() => wait.promise)
+  await ask()
+  const more = annotate(doc, anchorAt(source, 0, 7), 'key')
+  await library.save(id, 1, editable(more))
+  wait.resolve(ok('回答'))
+  await settle()
+  const saved = (await library.open(id)).file
+  assert.equal(saved.feedback.length, 1)
+  assert.deepEqual(saved.annotations, more.annotations)
+  assert.equal(saved.article.text, source)
+  assert.equal(data.get(id)!.revision, 2)
+  assert.equal(data.get(id)!.feedbackVersion, 1)
+})
+
+test('an article with an existing conversation binding keeps it: direct never creates, prepares or prompts a session', async () => {
+  const fake = fakeDirect()
+  const { id, data, calls, sessions, ask, coach, library, doc, word } = await setup(fake.runner)
+  data.get(id)!.sessionId = 'old-session'
+  const original = { create: sessions.create, prompt: sessions.prompt }
+  let created = 0, touched = 0
+  sessions.create = async title => { created++; return original.create(title) }
+  sessions.prepare = async () => { touched++ }
+  sessions.prompt = async (...args) => { touched++; await original.prompt(...args) }
+  await ask()
+  await settle()
+  assert.equal(touched + created, 0)
+  assert.equal(fake.packets.length, 1)
+  assert.equal(data.get(id)!.sessionId, 'old-session')
+  assert.equal((await coach.state(id, 0)).feedback!.length, 1)
+  await library.save(id, 1, { ...editable(doc), completion: { finishedAt: now(), self: '' } })
+  await coach.ask({ id, revision: 2, target: target(word), question: 'summary', review: 'quick' }, signal)
+  assert.equal(touched, 2, 'the first complex task prepares and prompts the existing conversation')
+  assert.equal(created, 0, 'no new conversation')
+  await coach.invoke('margin_read', {}, 'old-session', signal)
+  await coach.invoke('margin_note', { decision: 'reply', message: '总结' }, 'old-session', signal)
+  await coach.finish('old-session', 'completed')
+  assert.equal(data.get(id)!.sessionId, 'old-session')
+  assert.equal((await library.open(id)).file.reviews.length, 1)
+  assert.equal(calls.length, 1, 'only the review prompt reached the conversation')
+  assert.match(calls[0]!, /快速总结/)
+})
+
+test('a stalled adapter frees its slot without polling and cannot write after timeout', async t => {
+  const fake = fakeDirect()
+  const { id, coach, ask, library } = await setup(fake.runner)
+  const wait = deferred<DirectOutcome>()
+  fake.respond(() => wait.promise)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await ask()
+  t.mock.timers.tick(120_000)
+  assert.equal(fake.packets[0].signal.aborted, true)
+  const state = await coach.state(id, 0)
+  assert.equal(state.busy, false)
+  assert.match(state.error!, /2 分钟/)
+  t.mock.timers.reset()
+  wait.resolve(ok('迟到的回答'))
+  await settle()
+  assert.equal((await library.open(id)).file.feedback.length, 0)
+})
+
+test('a stuck direct round is stopped by the 3-minute poll without touching an existing binding', async t => {
+  const fake = fakeDirect()
+  const { id, data, coach, ask, library } = await setup(fake.runner)
+  data.get(id)!.sessionId = 'old-session'
+  const wait = deferred<DirectOutcome>()
+  fake.respond(() => wait.promise)
+  await ask()
+  const time = Date.now()
+  t.mock.method(Date, 'now', () => time + 181_000)
+  const status = await coach.state(id, 0)
+  assert.equal(status.busy, false)
+  assert.match(status.error!, /3 分钟/)
+  assert.equal(fake.packets[0].signal.aborted, true)
+  assert.equal(data.get(id)!.sessionId, 'old-session', 'no disconnect for a direct round')
+  wait.resolve(ok('太迟'))
+  await settle()
+  assert.equal((await library.open(id)).file.feedback.length, 0)
+})
+
+test('a target too large for one request is refused before anything is sent', async () => {
+  const fake = fakeDirect()
+  const { library, coach } = await setup(fake.runner)
+  const text = 'word '.repeat(8_000)
+  const big = await library.create(createFile('Huge', text))
+  const id = big.file.article.id
+  await assert.rejects(coach.ask({ id, revision: 1, question: '这段讲什么？', target: target(anchorAt(text, 0, 30_000)) }, signal), /缩短选区/)
+  assert.equal(fake.packets.length, 0)
+  assert.equal((await coach.state(id, 0)).busy, false)
+  await coach.ask({ id, revision: 1, question: '这个词呢？', target: target(anchorAt(text, 0, 4)) }, signal)
+  await settle()
+  assert.equal(fake.packets.length, 1)
+  assert.equal((await library.open(id)).file.feedback.length, 1)
 })

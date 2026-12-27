@@ -2,6 +2,8 @@ import { test, expect, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { action, doubleWord, exportFile, loadFile, paste, root, title } from './actions.ts'
+import { annotate, createFile, now, uid } from '../../src/core/model.ts'
+import { anchorAt } from '../../src/core/text.ts'
 
 const html = pathToFileURL(resolve(process.env.MARGIN_HTML || 'dist/Margin.html')).href
 async function getJSON(page: Page, name: string) {
@@ -69,6 +71,10 @@ test('offline summaries, personal draft and a partial review survive reload, reo
   await action(page, '已完成 · 总结').click()
   await expect(root(page).locator('.review-text')).toHaveText(before.reviews[1].message)
   await expect(root(page).locator('.own-summary')).toContainText(before.completion.self)
+  await root(page).locator('.reading-evidence summary').click()
+  await expect(root(page).locator('.reading-evidence')).toContainText('示例备注 · 看看上下文')
+  await expect(root(page).locator('.reading-evidence')).not.toContainText('我的备注')
+  await root(page).locator('.reading-evidence summary').click()
   await page.getByLabel('选择历史总结').selectOption(before.reviews[0].id)
   await expect(root(page).locator('.review-text')).toHaveText(before.reviews[0].message)
   await expect(root(page).getByText(/只读取了部分材料/)).toBeVisible()
@@ -84,13 +90,52 @@ test('offline summaries, personal draft and a partial review survive reload, reo
   await action(page, '书库').click()
   await action(page, '问答与复盘').click()
   const history = root(page).getByRole('main', {name:'问答与复盘'})
-  await expect(history.locator('.own-summary')).toContainText(after.completion.self)
+  await expect(history.locator('.history-page > .own-summary')).toContainText(after.completion.self)
   await history.locator('summary').last().click()
   await expect(history.locator('.review-text').last()).toHaveText(before.reviews[0].message)
   await page.keyboard.press('Escape')
   await action(page, '继续阅读').click()
   await expect(title(page)).toHaveText(after.article.title)
   expect(requests).toEqual([])
+})
+
+test('review evidence keeps reader text separate from false claims and unverified quotations', async ({ page }) => {
+  const sentence = 'The key inside the box was bent.'
+  const anchor = anchorAt(sentence, 4, 7)
+  const doc = annotate(createFile('A parcel', sentence), anchor, 'word', '', '钥匙就是盒子吗？')
+  doc.completion = { finishedAt: now(), self: '后来补写的总结' }
+  const feedback = { id: uid(), anchor, annotationId: doc.annotations[0].id, turnId: uid(), parentId: null,
+    kind: 'hint' as const, decision: 'infer' as const, question: '它在哪里？', message: '只看 inside。', source: 'tool' as const, createdAt: now() }
+  doc.feedback = [feedback, { ...feedback, id: uid(), message: '再看主语。' }]
+  for (const quote of ['The key is the box.', sentence]) {
+    doc.reviews.push({ id: uid(), kind: 'personal', self: '当时我还不确定。', seconds: 35, progress: .8,
+      message: '原文摘录\n' + quote + '\n\n读者已确认\n你已经改对了。<img src=x>',
+      source: 'tool', coverage: 'complete', createdAt: now() })
+  }
+  await loadFile(page, 'case.json', JSON.stringify(doc), true)
+  await action(page, '已完成 · 总结').click()
+  const view = root(page)
+  await expect(view.locator('.source-quote p')).toHaveText(sentence)
+  await expect(view.locator('.own-summary p')).toHaveText(doc.reviews[1].self)
+  await view.locator('.reading-evidence summary').click()
+  await expect(view.locator('.reading-evidence')).toContainText('手动提问 1 轮')
+  await expect(view.locator('.reading-evidence p').filter({ hasText: '我的提问 · 它在哪里？' })).toHaveCount(1)
+  await expect(view.locator('.reading-evidence')).toContainText('我的理解 · 钥匙就是盒子吗？')
+  await expect(view.locator('.reading-evidence')).not.toContainText('改对')
+  await expect(view.locator('.ai-attribution')).toContainText('不代表你已确认')
+  await expect(view.locator('.review-text')).toContainText('你已经改对了。<img src=x>')
+  await expect(view.locator('.review-text h4, .review-text img')).toHaveCount(0)
+  await page.getByLabel('选择历史总结').selectOption(doc.reviews[0].id)
+  await expect(view.locator('.source-quote')).toHaveCount(0)
+  await expect(view.locator('.review-record')).toContainText('未能唯一定位')
+  await action(page, '返回文章').click()
+  await action(page, '书库').click()
+  await action(page, '问答与复盘').click()
+  const history = view.locator('.history-page')
+  await history.locator('summary').filter({ hasText: '个性化复盘' }).first().click()
+  await expect(history.locator('.source-quote p')).toHaveText(sentence)
+  await expect(history.locator(':scope > .own-summary p')).toHaveText(doc.completion.self)
+  await expect(history.locator('.review-record:visible .own-summary p')).toHaveText(doc.reviews[1].self)
 })
 
 test('two real tabs cannot silently overwrite one another, conflict keeps an independent local copy', async ({ page, context }) => {

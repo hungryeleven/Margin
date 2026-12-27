@@ -68,6 +68,11 @@ function boundary(text: string, at: number) {
   return !(at > 0 && at < text.length && /[\ud800-\udbff]/.test(text[at - 1]) && /[\udc00-\udfff]/.test(text[at]))
 }
 
+export function uniqueQuoteStart(text: string, quote: string) {
+  const start = quote ? text.indexOf(quote) : -1
+  return start >= 0 && text.indexOf(quote, start + 1) < 0 ? start : -1
+}
+
 export function anchorAt(text: string, start: number, end: number): Anchor {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start ||
       end > text.length || !boundary(text, start) || !boundary(text, end)) throw Error('选区位置无效')

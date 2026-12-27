@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useRef, useState } from 'react'
 import { Monitor, Moon, Sun, Trash2, Check, RotateCcw, Unlink, Scan, BookOpen, ListChecks, ChevronDown, TextSelect } from 'lucide-react'
-import { kinds, labels, modes, modeLabels, type Kind, type Mark, type Reading } from '../core/model.ts'
+import { kinds, labels, modes, modeLabels, readingMode, type Kind, type Mark, type Reading, type ReadingMode, type Task } from '../core/model.ts'
 import type { Anchor } from '../core/text.ts'
 import { defaults, Dialog, Dot, IconButton, useOutside, type Preferences } from './ui.tsx'
 import { errorText as errorFallback, preference, remember } from './session.ts'
@@ -13,6 +13,16 @@ export function loadControls(): Controls {
   const menu = preference('menu'), keys = preference('keys'), local = preference('localLookup')
   return { menu: menu === 'hidden' || menu === 'simple' ? menu : 'full',
     keys: keys === 'simple' || keys === 'classic' ? keys : 'intuitive', local: local === 'off' || local === 'later' ? local : 'local' }
+}
+/** One plain sentence each, shared by settings, help and the first-read guide. */
+export function menuNote(menu: Controls['menu']) {
+  return menu === 'simple' ? '「精简」只收起划词菜单里的部分动作，选文后点「更多标注」可展开全部。'
+    : menu === 'hidden' ? '「隐藏」不弹出划词菜单，数字快捷键、Ctrl 追加片段和 Alt 精选仍可用。' : ''
+}
+export function keysNote(keys: Controls['keys']) {
+  return keys === 'simple' ? '「旧精简」只有 1 不懂、2 重点两个数字键，按 3 不会新增标注。'
+    : keys === 'intuitive' ? '当前键位「直觉标注」：1 不懂（自动判断生词、搭配或难句，可在标注中修改），2 重点，3 存疑。'
+    : '当前键位「分类标注」：1–6 对应六类标注。'
 }
 const layouts = {
   standard: ['标准阅读', BookOpen, '正文与标注、伴读'],
@@ -71,15 +81,19 @@ export function TypeMenu({ value, change, close }: { value: Preferences; change(
   </div>
 }
 
-const guidance = {
-  extensive: '抓住主线，略过不影响大意的细节。',
-  intensive: '拆分句子结构，理解词义、修饰与指代。',
-  exam: '围绕阅读任务寻找证据，保留独立答题的机会。',
-  training: '先得到一个线索，自己推断，再核对理解。',
-  review: '回看阅读痕迹，找出反复出现的困难。',
+export function ReadingChoice({ mode, change }: { mode: Reading['mode']; change(mode: ReadingMode): void }) {
+  const active = readingMode(mode)
+  return <section className="reading-choice" role="group" aria-label="阅读方式">
+    <b>阅读方式</b>
+    <div className="choice">{modes.map(k => <button key={k} type="button" aria-label={modeLabels[k]}
+      aria-pressed={k === active} onClick={() => change(k)}>
+      {modeLabels[k]}<span>{k === 'extensive' ? '抓主线，判断能否略过' : '对照理解，细看句子关系'}</span>
+    </button>)}</div>
+    {mode !== active && <p className="subtle">本篇保留旧设置，按泛读提示。选定阅读方式并保存后才会更新。</p>}
+  </section>
 }
-export function Plan({ reading, save, close, unlink, controls }: {
-  reading: Reading; controls: Controls; save(data: Pick<Reading, 'goal' | 'mode' | 'assistance'>, settings: Controls): void
+export function Plan({ reading, task, save, close, unlink, controls }: {
+  reading: Reading; task: Task | null; controls: Controls; save(data: Pick<Reading, 'goal' | 'mode' | 'assistance'>, settings: Controls): void
   close(): void; unlink?: () => Promise<void>
 }) {
   const [mode, setMode] = useState(reading.mode)
@@ -103,9 +117,11 @@ export function Plan({ reading, save, close, unlink, controls }: {
       saveLists(lists)
       save({ mode, goal, assistance }, { menu, keys, local })
     }}>
-      <div className="choice">{modes.map(k => <button key={k} type="button" aria-pressed={k === mode}
-        onClick={() => setMode(k)}>{modeLabels[k]}</button>)}</div>
-      <p className="subtle">{guidance[mode]}</p>
+      <ReadingChoice mode={mode} change={setMode}/>
+      <p className="subtle task-status">{task?.mode === 'strict'
+        ? task.submittedAt ? '严格考试已交卷。读完后可在「阅读总结」复盘。' : '严格考试进行中。切换阅读方式不解除限制，交卷后才能请 AI 复盘。'
+        : task ? '日常训练保留作答和证据。读完后可在「阅读总结」复盘。'
+          : '日常训练和严格考试在「添加练习题」里设置。复盘在「完成阅读」里。'}</p>
       <label>这次想读懂什么？<textarea rows={3} maxLength={600} value={goal} placeholder="写下一个问题或目标（选填）"
         onChange={e => setGoal(e.target.value)}/></label>
       <div className="control-grid">
@@ -117,7 +133,7 @@ export function Plan({ reading, save, close, unlink, controls }: {
           <option value="classic">分类标注 · 1–6 六类标注</option><option value="simple">旧精简 · 1 不懂，2 重点</option>
         </select></label>
       </div>
-      <p className="subtle">这两项适用于所有文章。{keys !== 'classic' && '「不懂」自动判断生词、搭配或难句，可在标注中修改。'}
+      <p className="subtle">这两项适用于所有文章。{menuNote(menu)}{keysNote(keys)}
         {unlink && '选中后按 Q 原位提问。'}按 ? 查看当前键位。</p>
       <label>标记生词或搭配后<select aria-label="本地词典" value={local}
         onChange={e => setLocal(e.target.value as Controls['local'])}>
@@ -138,12 +154,12 @@ export function Plan({ reading, save, close, unlink, controls }: {
         </label>
         <p className="subtle">提问和总结使用 DSH 模型及额度。要让新标生词触发限次建议，请从顶栏「智能伴读」另行开启。静默会关闭智能伴读和本篇工具。</p>
         {confirm ? <>
-          <p className="subtle">将停止本篇智能伴读并断开原会话。旧会话和批注都保留，下次提问将从新会话开始。此操作立即生效。</p>
+          <p className="subtle">将停止本篇智能伴读并断开原会话。旧会话和批注都保留，普通问答只存本篇，下次 AI 总结、集中提问或自动建议会新建会话。此操作立即生效。</p>
           <div className="row">
             <button type="button" disabled={busy} className="secondary" onClick={() => setConfirm(false)}>保持原会话</button>
             <button type="button" disabled={busy} className="link danger" onClick={async () => {
               setBusy(true)
-              try { await unlink(); setInfo('已断开旧会话。下次提问时会重新建立连接，保留现有批注。') }
+              try { await unlink(); setInfo('已断开旧会话。已保留现有批注，下次需要会话时再连接。') }
               catch (e) { setInfo(errorFallback(e)) }
               finally { setBusy(false); setConfirm(false) }
             }}>确认断开旧会话</button>
@@ -200,6 +216,7 @@ export function EditDialog({ mark, anchor, save, close, remove, adjust }: {
 
 export function Help({ close, controls, connected }: { close(): void; controls: Controls; connected: boolean }) {
   return <Dialog title="阅读快捷键" close={close}>
+    {(menuNote(controls.menu) || keysNote(controls.keys)) && <p className="subtle">{menuNote(controls.menu)}{keysNote(controls.keys)}</p>}
     <div className="shortcuts">
       {controls.keys === 'classic' ? kinds.map((k, i) => <div className="row" key={k}><Dot kind={k}/>{labels[k]}<span className="grow"/><kbd>{i + 1}</kbd></div>) :
         <><div className="row"><Dot kind="word"/>不懂 · 自动判断<span className="grow"/><kbd>1</kbd></div>

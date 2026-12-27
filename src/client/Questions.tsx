@@ -112,7 +112,7 @@ export function QuestionEditor({ draft, set, previous }: {
         <span className="meta">{!item.options.length ? '仅有题干时可直接记录 A–D。' : '请核对字母、选项和题干。'}</span>
       </div>
     </>}
-    <div className="choice">
+    <div className="choice" role="group" aria-label="题目任务">
       <button type="button" disabled={examLocked(previous ?? null)} aria-pressed={mode === 'training'}
         onClick={() => set({ ...draft, mode: 'training' })}>日常训练</button>
       <button type="button" aria-pressed={mode === 'strict'} onClick={() => set({ ...draft, mode: 'strict' })}>严格考试</button>

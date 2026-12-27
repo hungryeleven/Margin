@@ -49,13 +49,13 @@
   .study b[lang=en], .study-preview [lang=en] { font: 570 18px/1.5 var(--serif); overflow-wrap: anywhere }
   .study p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; color: var(--soft); font-size: 13px }
   .study-row .meta { flex-shrink: 0 }
-  .study input[type=checkbox] { margin: 0; flex: none; width: 16px; height: 16px; accent-color: var(--accent) }
+  .study input[type=checkbox] { margin: 0; flex: none }
   .study-prior summary { color: var(--accent); cursor: pointer; font-size: 13px }
   .study-prior section { margin-top: 12px }
   .study-preview { background: var(--tint); padding: 15px; border-radius: 9px; display: grid; gap: 8px }
   .study-preview .primary { justify-self: end }
-  .exam-options { gap: 12px; flex-wrap: wrap; align-items: center }
-  .exam-options .checkline { margin: 0; gap: 4px; font-size: 13px }
+  .exam-options { gap: 14px; flex-wrap: wrap; align-items: center }
+  .exam-options .checkline { margin: 0; gap: 6px; font-size: 13px }
   .exam-tag { font: 550 11px/1.6 var(--ui); color: var(--accent); background: var(--tint); border-radius: 4px;
     padding: 1px 5px; white-space: nowrap; flex: none }
   .auto-stop { font-size: 12px; white-space: nowrap; border-radius: 6px; color: var(--accent); background: var(--tint);
@@ -84,13 +84,16 @@
     font: 14px/1.6 var(--ui); overflow-wrap: anywhere; max-width: min(420px,78cqw) }
   .definition-detail [lang=en] { font: 16px/1.5 var(--serif); color: var(--ink) }
   .definition-detail > .row { margin-top: 6px }
+  .definition-detail > .meta { width: fit-content; padding: 1px 7px; border-radius: 4px; background: var(--tint); color: var(--accent); font-weight: 600; letter-spacing: .04em }
   .group-filters { margin: 13px 0 0; gap: 10px; align-items: center }
-  .group-filters select, .wordbook-filters select { margin: 0; min-width: 0; padding: 6px 8px; font-size: 13px; background-color: var(--aside) }
+  .group-filters select, .wordbook-filters select { margin: 0; min-width: 0; padding: 7px 28px 7px 10px; font-size: 13px; background-color: var(--aside) }
   .group-filters select:first-child { flex: 1.5 }
   .group-filters select { flex: 1 }
   .group-filters .link { padding-inline: 6px }
   .batch-options { margin: 8px 0; gap: 12px; flex-wrap: wrap }
-  .book-row > input[type=checkbox] { margin-right: 7px; width: 16px; height: 16px }
+  .book-row:has(> input[type=checkbox]) { align-items: flex-start }
+  .book-row > input[type=checkbox] { margin: 5px 7px 0 0 }
+  .shelf-inner .book-row > input[type=checkbox] { margin-top: 7px }
   .book-row .icon { height: 30px; min-height: 30px; width: 30px }
   .book-row .icon svg { width: 16px; height: 16px }
   .source-path { font-size: 12px; color: var(--accent); margin-bottom: 4px; line-height: 1.6; overflow-wrap: anywhere }
@@ -104,7 +107,7 @@
   .wordbook-filters { margin: 12px 0 15px }
   .wordbook-filters .choice button { padding: 5px 12px }
   .wordbook-filters select { width: auto }
-  .wordbook-filters .checkline { gap: 5px }
+  .wordbook-filters .checkline { gap: 7px }
   .wordbook .subtle { margin-block: 6px }
   .wordbook { display: flex; flex-direction: column }
   .wordbook { min-height: 0 }
@@ -122,6 +125,11 @@
   .vocab-list .more-words { margin: 15px }
   .occurrences { padding: 0 21px 2px 29px; background: var(--aside) }
   .occurrence { padding-block: 10px 15px }
+  .word-answer { margin-block: 8px; overflow-wrap: anywhere }
+  .word-answer summary { cursor: pointer; color: var(--accent); font-size: 13px }
+  .word-answer p, .dictionary-hint { white-space: pre-wrap }
+  .word-answer textarea, .word-answer select { display: block; width: 100%; margin-block: 6px }
+  .occurrence mark { background: #f5db8e; color: #382a12 }
   .occurrence + .occurrence { border-top: 1px solid var(--rule) }
   .own-gloss, .dictionary-hint { color: var(--soft); font: 13px/1.6 var(--ui); overflow-wrap: anywhere }
   .dictionary-hint { padding-bottom: 10px; border-bottom: 1px solid var(--rule) }

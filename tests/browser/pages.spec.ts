@@ -112,7 +112,7 @@ test('local lookup can wait, CET tags are opt-in, independent, evidence-based an
 
 test('a joint phrase has one occurrence across re-selection, relabeling and moving from ungrouped to Unit 1', async ({page}) => {
   await page.goto(html)
-  await paste(page,'The costs',sentence + ('\n\n'+sentence).repeat(18))
+  await paste(page,'The costs',sentence + ('\n\n'+sentence).repeat(30))
   const into = sentence.indexOf('into')
   await doubleWord(page,6)
   await page.keyboard.down('Control')
@@ -129,6 +129,7 @@ test('a joint phrase has one occurrence across re-selection, relabeling and movi
   await doubleWord(page, sentence.indexOf('budget') + 2)
   const area = root(page).locator('.reading-area')
   await area.evaluate(el=>{el.scrollTop=610})
+  expect(await area.evaluate(el => el.scrollTop)).toBe(610)
   await action(page,'书库').click()
   await expect(root(page).getByRole('main',{name:'我的书库'})).toBeVisible()
   await expect(area).not.toBeVisible()

@@ -1,10 +1,10 @@
 import * as React from 'react'
 import { useMemo, useState } from 'react'
 import { ArrowLeft, Feather, Square } from 'lucide-react'
-import { lookup } from '../core/dictionary.ts'
 import { batchSize } from '../core/suggestions.ts'
 import { type ReadingFile } from '../core/model.ts'
 import { studyBatch, studyGroups } from '../core/wordReview.ts'
+import { OfflineGloss } from './Definition.tsx'
 import { localDictionary } from './localDictionary.ts'
 import { ExamTags, enabledLists } from './ExamLists.tsx'
 
@@ -35,7 +35,7 @@ export function WordStudy({ doc, busy, pending, error, request, cancel, back }: 
   }
   const dictionary = localDictionary()
   const lists = enabledLists()
-  const groups = useMemo(() => studyGroups(doc), [doc.annotations, doc.feedback, doc.task])
+  const groups = useMemo(() => studyGroups(doc, dictionary), [doc.annotations, doc.feedback, doc.task, dictionary])
   const visible = groups.filter(g => scope !== 'priority' || g.priority)
   const selected = visible.filter(g => scope !== 'custom' || picked.has(g.key))
   const fresh = selected.filter(g => !g.prior)
@@ -57,7 +57,7 @@ export function WordStudy({ doc, busy, pending, error, request, cancel, back }: 
       {!visible.length && <p className="empty">还没有同时标为重点的生词或搭配。</p>}
       {visible.slice(0,limit).map(group => {
         const mark = group.marks[0]
-        const def = lookup(mark.vocabulary?.lemma || mark.anchor.quote, dictionary)
+        const def = dictionary.get(group.lemma)
         const saved = [...new Set(group.marks.map(m => m.vocabulary?.gloss).filter(Boolean))]
         return <div className="study-row" key={group.key}>
           <div className="row">
@@ -73,7 +73,8 @@ export function WordStudy({ doc, busy, pending, error, request, cancel, back }: 
             {group.prior && <span className="meta">已有反馈</span>}
             <span className="meta">{group.marks.length} 处</span>
           </div>
-          <p>{saved.length ? saved.join(' / ') : def?.gloss || '本地暂无释义'}</p>
+          {saved.length || def ? <p>{saved.length ? saved.join(' / ') : def?.gloss}</p>
+            : <OfflineGloss lemma={group.lemma} form={mark.anchor.quote}/>}
         </div>
       })}
       {visible.length > limit && <button className="link" onClick={() => show(limit + 40)}>再看 40 条</button>}

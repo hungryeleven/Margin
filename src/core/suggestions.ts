@@ -3,6 +3,7 @@ import type { Mark, ReadingFile } from './model.ts'
 import { joinAnchors } from './text.ts'
 import type { Target } from './port.ts'
 import { examLocked } from './questions.ts'
+import { labelFor } from './vocabulary.ts'
 
 export const automaticPrompt = '智能伴读：请用 margin_read 查看 newWords 中这批新标的生词。结合上下文、阅读目标和当前题，每词只给略过、推断或细读建议，不翻译全文、不泄露答案。不移动正文，用一次 margin_note 保存合并建议。'
 export const batchSize = 6
@@ -27,5 +28,5 @@ export function wordBatch(file: ReadingFile, ids: string[]) {
     id, word: anchor.quote, start: anchor.start, end: anchor.end,
     context: file.article.text.slice(Math.max(0, anchor.start - 140), anchor.end + 140),
   }))
-  return { words, target }
+  return { words, target, keys: marks.map(mark => labelFor(mark)) }
 }

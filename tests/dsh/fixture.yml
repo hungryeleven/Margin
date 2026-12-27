@@ -1,6 +1,12 @@
 # Isolated temporary DSH_HOME only. Never used by the shipped plugin.
+# The default model route is pinned to the local fixture adapter; the fixture
+# plugin stops the host if the selection is anything else.
 - id: session-title-llm
   disabled: true
+- id: agent-default-model
+  config:
+    provider: margin-fixture
+    model: sample
 - insert:
     - id: margin-test-stream
       name: ./fixture.js

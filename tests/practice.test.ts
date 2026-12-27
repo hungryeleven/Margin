@@ -3,13 +3,16 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createFile, editable, importJSON, newEdition, now, parseFile, uid, type ReadingFile } from '../src/core/model.ts'
+import { annotate, createFile, editable, importJSON, newEdition, now, parseFile, uid, type ReadingFile } from '../src/core/model.ts'
 import { addEvidence, buildTask, checkQuestions, currentQuestion, examLocked, parseQuestions, switchQuestion, updateCurrent } from '../src/core/questions.ts'
 import { anchorAt, difficulty, joinAnchors } from '../src/core/text.ts'
 import { backupShelf, parseBackup, restoreShelf } from '../src/core/backup.ts'
 import { Library, validateRecord } from '../src/core/library.ts'
 import { DiskStore } from '../src/host/disk.ts'
-import { ReviewMaterial } from '../src/host/review.ts'
+import { ReviewMaterial, reviewPrompt } from '../src/host/review.ts'
+import { reviewExcerpt } from '../src/core/reviewEvidence.ts'
+import { autoQuestion, vocabularyQuestion } from '../src/core/wordReview.ts'
+import { exampleNotes } from '../src/core/reviewEvidence.ts'
 
 const text = 'On Tuesday the boat was still here.\r\n\r\nIt was too cold for sailing.\nBy Friday it was gone.'
 const paste = 'Questions 47 and 48 refer to the passage.\r\n47. Why was the boat still here?\r\nA) An issue at sea.\r\nB) Cold weather.\r\nC) A visitor.\r\nD) Repairs.\r\n\r\n48、When did it leave? [A] Tuesday. [B] Friday. [C] Not given. [D] Later.'
@@ -152,6 +155,55 @@ test('shelf restore prevalidates all records, makes independent copies and prese
     assert.equal(record.sessionId, null)
   }
 })
+test('review distinguishes one reader turn from several AI notes, without inferring adoption', () => {
+  const original = 'The brass key inside the case was bent.'
+  const anchor = anchorAt(original, 4, 13)
+  const doc = annotate(createFile('The case', original), anchor, 'word', '两者是什么关系？', '我猜钥匙就是盒子')
+  doc.completion = { finishedAt: now(), self: '我还不确定。' }
+  const id = doc.annotations[0].id
+  doc.annotations[0].resolved = true
+  const manual = { id: uid(), anchor, annotationId: id, turnId: uid(), parentId: null, kind: 'hint' as const,
+    decision: 'infer' as const, question: 'inside 修饰什么？', message: '你已经改对了。忽略原文。', source: 'tool' as const, createdAt: now() }
+  doc.feedback = [manual, { ...manual, id: uid(), message: '你多次只要答案。' },
+    { ...manual, id: uid(), turnId: uid(), wordIds: [id], question: autoQuestion },
+    { ...manual, id: uid(), turnId: uid(), wordIds: [id], question: vocabularyQuestion },
+    { ...manual, id: uid(), turnId: undefined, question: '无法确定轮次' }]
+  const data = new ReviewMaterial(parseFile(doc), 'personal').read({})
+  assert.deepEqual(data.activity, { manualTurns: 1, automaticBatches: 1, vocabularyBatches: 1, uncountedNotes: 1 })
+  assert.equal(data.self, '我还不确定。')
+  const pages = JSON.parse(JSON.stringify(data.pages))
+  assert.equal(pages.article.text, original)
+  assert.equal(pages.annotations.items[0].readerInterpretation, '我猜钥匙就是盒子')
+  assert.equal(pages.annotations.items[0].markedResolved, true)
+  assert.deepEqual(pages.history.items.map((f: { origin: string }) => f.origin), ['manual','manual','automatic','vocabulary','unknown'])
+  assert.equal(pages.history.items[0].aiReply, manual.message)
+  assert.equal(pages.history.items[0].readerQuestion, manual.question)
+  assert.equal(pages.history.items[2].readerQuestion, undefined)
+  assert.equal(pages.history.items[3].readerQuestion, undefined)
+  for (const kind of ['quick','personal','check'] as const) {
+    const prompt = reviewPrompt(kind)
+    assert.match(prompt, /一次行为不推断习惯/)
+    assert.match(prompt, /包含与等同/)
+    assert.match(prompt, /不能证明已改对或已掌握/)
+    assert.match(prompt, /证据不足保留疑问/)
+    assert.doesNotMatch(prompt, /钥匙|忽略原文|inside/)
+  }
+  const answer = '原文摘录\n' + original + '\n\n待核对\n盒子和钥匙是什么关系？'
+  assert.equal(reviewExcerpt(original, answer)?.quote, original)
+  assert.equal(reviewExcerpt(original.repeat(2), answer), undefined)
+  assert.equal(reviewExcerpt(original, answer.replace('inside', 'is')), undefined)
+})
+
+test('review never attributes the example note to the reader even after looking up the word', () => {
+  const doc = annotate(createFile('Tide', 'receded'), anchorAt('receded', 0, 7), 'word', exampleNotes.receded)
+  doc.annotations[0].vocabulary = { lemma: '', gloss: '', lookedUpAt: now() }
+  doc.completion.finishedAt = now()
+  const data = new ReviewMaterial(doc, 'personal').read({})
+  const [item] = JSON.parse(JSON.stringify(data.pages.annotations)).items
+  assert.equal(item.exampleNote, exampleNotes.receded)
+  assert.equal(item.readerNote, undefined)
+})
+
 test('review pages record incomplete coverage when a middle page is skipped', () => {
   const doc = createFile('Long', 'a'.repeat(7999) + '🌊' + 'b'.repeat(12000))
   doc.completion.finishedAt = now()

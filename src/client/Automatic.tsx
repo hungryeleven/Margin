@@ -2,7 +2,7 @@ import * as React from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Feather } from 'lucide-react'
 import { automaticPrompt, batchSize, delayMs, eligibleWord, grantDuration, maxRounds, maySuggest, wordBatch } from '../core/suggestions.ts'
-import { headword } from '../core/dictionary.ts'
+import { labelFor } from '../core/vocabulary.ts'
 import { uid, type Mark } from '../core/model.ts'
 import type { useAssistant } from './hooks.ts'
 import { type ReadingSession, errorText } from './session.ts'
@@ -75,7 +75,7 @@ export function useAutomatic(session: ReadingSession, assistant: ReturnType<type
   function add(mark: Mark) {
     const g = grant.current
     if (!g || !g.left || !eligibleWord(mark) || !maySuggest(session.doc)) return
-    const key = headword(mark.anchor.quote)
+    const key = labelFor(mark)
     if (g.sent.has(key) || g.pending.size >= g.left * batchSize) return
     g.pending.set(key, mark.id)
     schedule(g)
@@ -93,7 +93,7 @@ export function useAutomatic(session: ReadingSession, assistant: ReturnType<type
     for (const [lemma, id] of g.pending) {
       const mark = session.doc.annotations.find(m => m.id === id)
       g.pending.delete(lemma)
-      if (!mark || !eligibleWord(mark) || headword(mark.anchor.quote) !== lemma) continue
+      if (!mark || !eligibleWord(mark) || labelFor(mark) !== lemma) continue
       g.sent.add(lemma)
       ids.push(mark.id)
       if (ids.length === batchSize) break
@@ -128,21 +128,23 @@ export function useAutomatic(session: ReadingSession, assistant: ReturnType<type
   return { allowed, state, start, stop, add, accept, cancelPending }
 }
 
+export const autoGuide = `本篇新标的生词会在停标约 ${delayMs / 1000} 秒后合并分析，建议只在「伴读」栏更新，点顶栏 × 随时停止。`
+
 export function AutoDialog({ close, start }: { close(): void; start(rounds: number): Promise<boolean> }) {
   const [rounds, select] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   return <Dialog title="本篇智能伴读" close={() => { if (!busy) close() }}>
     <div className="stack auto-dialog">
-      <p>只想问一次，选中原文按 Q。想读完再看，可在「完成阅读」里集中查词。</p>
-      <p>开启后，每次标完生词等 5 秒。连续标记会合并，每轮最多 6 个新词，同一原形在本次开启期间只建议一次。</p>
+      <p>{autoGuide}</p>
+      <p>每轮最多 {batchSize} 个新词，同一原形在本次开启期间只建议一次。只想问一次可选中原文按 Q，读完也可在「完成阅读」里集中查词。</p>
       <p>将使用 DSH 当前模型和额度。模型可按需读取本篇原文、阅读目标、当前题目、作答、标注、理解与已有问答。每轮可能使用多次推理和工具调用。</p>
       <label>本次最多发送
         <select value={rounds} aria-label="建议轮数" onChange={e => select(Number(e.target.value))}>
           {Array.from({ length: maxRounds }, (_, i) => <option key={i} value={i + 1}>{i + 1} 轮</option>)}
         </select>
       </label>
-      <p className="subtle">仅限本篇，最长 1 小时。切换文章、隐藏页面、完成阅读或开始严格考试时关闭。随时点顶栏停止，已发出的请求可能已产生用量。</p>
+      <p className="subtle">仅限本篇，最长 1 小时。切换文章、隐藏页面、完成阅读或开始严格考试时关闭。已发出的请求可能已产生用量。</p>
       {error && <p role="alert">{error}</p>}
       <footer className="modal-foot row">
         <span className="grow"/><button disabled={busy} className="secondary" onClick={close}>取消</button>
