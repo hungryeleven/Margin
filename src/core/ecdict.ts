@@ -1,6 +1,6 @@
 // Read-on-demand container for a large offline English–Chinese word list.
 // Opening reads only the header, sparse chunk anchors and the chunk table; a
-// lookup then reads and inflates one sorted chunk and searches it. Nothing here
+// hit needs one chunk. A gap miss may also verify the next anchor. Nothing here
 // touches files, the DOM or word forms: callers inject reads and decompression,
 // and inflection merging stays in dictionary.ts. Exam lists never read this.
 
@@ -247,8 +247,13 @@ export class EcdictIndex {
   async lookup(word: string): Promise<EcdictEntry | null> {
     const key = ecdictKey(word)
     const chunk = key ? this.chunkFor(key) : -1
-    if (chunk < 0) return null
+    if (chunk < 0) {
+      if (key) await this.load(0)
+      return null
+    }
     const loaded = await this.load(chunk)
+    // A raised next anchor could otherwise hide a real word in this gap.
+    if (key > loaded.keys.at(-1)! && chunk + 1 < this.chunks) await this.load(chunk + 1)
     const at = search(loaded.keys, key)
     return at < 0 ? null : loaded.entries[at]
   }
@@ -312,6 +317,10 @@ export class EcdictIndex {
     const bytes = await this.source.read(row.offset, row.offset + row.length)
     if (bytes.byteLength !== row.length) throw new EcdictFormatError('块长度不符')
     const decoded = decodeChunk(await this.codec.decompress(bytes), row.count)
+    const next = this.anchors[chunk + 1]
+    if (decoded.keys[0] !== this.anchors[chunk] || (next !== undefined && decoded.keys.at(-1)! >= next)) {
+      throw new EcdictFormatError('索引锚点与块内词头不符')
+    }
     if (this.limit > 0) {
       this.cache.set(chunk, decoded)
       while (this.cache.size > this.limit) {

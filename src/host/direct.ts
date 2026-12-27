@@ -83,7 +83,13 @@ export async function directCall(deps: DirectDeps, packet: DirectPacketInput, si
 
   // From the first pull onwards the request may have reached the model.
   const blocks = new Map<number, string>()
-  let usages = 0, finish: string | null = null, started = 0, done = false, over = false
+  let chars = 0
+  function append(index: number, text: string) {
+    const previous = blocks.get(index)
+    chars += text.length + (previous === undefined && blocks.size > 0 ? 1 : 0)
+    if (chars <= maxChars) blocks.set(index, (previous ?? '') + text)
+  }
+  let usages = 0, finish: string | null = null, started = 0, done = false
   try {
     started = performance.now()
     while (true) {
@@ -94,16 +100,13 @@ export async function directCall(deps: DirectDeps, packet: DirectPacketInput, si
       if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
         if (chunk.text) {
           metrics.firstTextMs ??= performance.now() - started
-          const index = chunk.index ?? 0
-          blocks.set(index, (blocks.get(index) ?? '') + chunk.text)
-          if (blocks.get(index)!.length > maxChars) { over = true; break }
+          append(chunk.index ?? 0, chunk.text)
         }
       } else if (chunk.type === 'block-end' && chunk.block && typeof chunk.block.text === 'string' &&
           (chunk.block.type === undefined || chunk.block.type === 'text')) {
         // The whole block: a fallback only when no delta carried it, never a second copy.
         const index = chunk.index ?? 0
-        if (!blocks.get(index)) blocks.set(index, chunk.block.text)
-        if (blocks.get(index)!.length > maxChars) { over = true; break }
+        if (!blocks.get(index)) append(index, chunk.block.text)
       } else if (chunk.type === 'usage' && chunk.usage && typeof chunk.usage === 'object') {
         metrics.usage = { ...chunk.usage }
         metrics.cacheEvents = (metrics.cacheEvents ?? 0) + (Object.keys(chunk.usage).some(key => cacheKey.test(key)) ? 1 : 0)
@@ -113,7 +116,7 @@ export async function directCall(deps: DirectDeps, packet: DirectPacketInput, si
         if (finish === 'error') throw Error('stream')
         break
       }
-      if (merged.aborted) break
+      if (merged.aborted || chars > maxChars) break
     }
   } catch {
     if (merged.aborted) return stopped()!
@@ -123,9 +126,8 @@ export async function directCall(deps: DirectDeps, packet: DirectPacketInput, si
     if (!done) await iterator.return?.().catch(() => {})
   }
   if (merged.aborted) return stopped()!
+  if (chars > maxChars || finish !== 'stop') return fail('truncated', true)
   const text = [...blocks.keys()].sort((a, b) => a - b).map(i => blocks.get(i)!).join('\n').trim()
-  if (over || text.length > maxChars || (finish !== null && finish !== 'stop')) return fail('truncated', true)
-  if (finish === null) return fail('truncated', true)
   if (!text) return fail('empty', true)
   return { ok: true, text, metrics: { ...metrics, usage: metrics.usage, cacheEvents: usages ? metrics.cacheEvents : null } }
 }

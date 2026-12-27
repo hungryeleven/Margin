@@ -20,7 +20,7 @@ await build({
   outdir: dist, format: 'esm', platform: 'node', target: 'node22',
 })
 await build({
-  ...browser, entryPoints: ['src/client/plugin.tsx'], outfile: 'dist/client.js',
+  ...browser, entryPoints: ['src/client/plugin.tsx'], outfile: join(dist, 'client.js'),
   format: 'cjs', external: ['react', 'react-dom'],
   banner: { js: 'window.__ModuleLoader__.load({id:' + JSON.stringify(pkg.name) + ',factory:require=>{const module={exports:{}};const exports=module.exports;' },
   footer: { js: ';return module.exports;}});' },

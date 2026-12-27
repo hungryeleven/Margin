@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { EcdictFormatError, EcdictIndex, ecdictKey, memorySource, type EcdictCodec, type EcdictSource, type EcdictEntry } from '../src/core/ecdict.ts'
+import { EcdictFormatError, EcdictIndex, ecdictHeaderSize, ecdictKey, memorySource, type EcdictCodec, type EcdictSource, type EcdictEntry } from '../src/core/ecdict.ts'
 
 // The maintainer script is plain JavaScript; load it without a static import.
 type Prepare = {
@@ -205,4 +205,25 @@ test('real containers open from disk with the expected shape and provenance', { 
     assert.equal(batch.filter(Boolean).length, 500)
     assert.ok(index.stats().loadedChunks <= index.stats().chunks)
   }
+})
+
+test('sorted anchors must match the first key and bound the previous chunk', async () => {
+  const { bytes } = await container()
+  const first = ecdictHeaderSize + 1
+  const second = first + bytes[ecdictHeaderSize] + 1
+  // Raise café to dafé, then lower it to azzzz (inside the preceding chunk).
+  bytes[second] = 'd'.charCodeAt(0)
+  const raised = await EcdictIndex.open(memorySource(bytes), codec)
+  await assert.rejects(raised.lookup('café'), EcdictFormatError)
+  await assert.rejects(raised.lookup('grapes'), EcdictFormatError)
+  assert.deepEqual((await raised.lookupMany(['apple', 'grapes'])).map(e => e?.word ?? null), ['apple', null])
+  assert.equal(raised.stats().cachedChunks, 1)
+  bytes.set(new TextEncoder().encode('azzzz'), second)
+  const overlap = await EcdictIndex.open(memorySource(bytes), codec)
+  await assert.rejects(overlap.lookup('apple'), EcdictFormatError)
+  assert.equal(overlap.stats().cachedChunks, 0)
+  bytes[first] = 'b'.charCodeAt(0)
+  bytes.set(new TextEncoder().encode('café'), second)
+  const shifted = await EcdictIndex.open(memorySource(bytes), codec)
+  await assert.rejects(shifted.lookup('apple'), EcdictFormatError)
 })

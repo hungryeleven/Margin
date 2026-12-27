@@ -161,12 +161,10 @@ export function setOfflineProvider(next: OfflineProvider | undefined) { provider
 /** The merged headword wins; the surface form and its ellipsis-free spelling are only tried afterwards. */
 export async function offlineLookup(lemma: string, form: string, signal?: AbortSignal): Promise<OfflineDefinition | null> {
   if (!provider) return null
-  const head = normalizeWord(lemma)
-  if (!head) return null
-  const words = [head]
-  for (const candidate of [normalizeWord(form), normalizeWord(form).replace(/ … /gu, ' ')]) {
-    if (candidate && !words.includes(candidate)) words.push(candidate)
-  }
+  const surface = normalizeWord(form)
+  const words = [...new Set([normalizeWord(lemma), surface, surface.replace(/ … /gu, ' ')])]
+    .filter(word => word.length > 0 && word.length <= 120)
+  if (!words.length) return null
   const found = await provider(words, signal)
   return found?.find(entry => !!entry) ?? null
 }

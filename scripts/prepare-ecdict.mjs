@@ -3,6 +3,7 @@
 // fails the fixed checksum stops the run. Output is deterministic.
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { ecdictKey, ecdictLightRank, encodeEcdict } from '../src/core/ecdict.ts'
@@ -175,9 +176,9 @@ export async function main(argv = process.argv.slice(2)) {
   const shaBytes = Uint8Array.from(sourceSha.match(/../g), h => parseInt(h, 16))
   const [full, builtLight] = [await buildTier(entries, 'full', shaBytes, chunkEntries), await buildTier(light, 'light', shaBytes, chunkEntries)]
   await mkdir(out, { recursive: true })
-  await writeFile(out + 'ecdict-full.bin', full.bytes)
-  await writeFile(out + 'ecdict-light.bin', builtLight.bytes)
-  await writeFile(out + 'NOTICE.md', notice({ date: new Date().toISOString().slice(0, 10), full, light: builtLight, report, chunkEntries }))
+  await writeFile(join(out, 'ecdict-full.bin'), full.bytes)
+  await writeFile(join(out, 'ecdict-light.bin'), builtLight.bytes)
+  await writeFile(join(out, 'NOTICE.md'), notice({ date: new Date().toISOString().slice(0, 10), full, light: builtLight, report, chunkEntries }))
   const summary = { source: { path: csvPath, bytes: csv.length, sha256: sourceSha }, ...report, chunkEntries,
     seconds: +((performance.now() - started) / 1000).toFixed(1),
     full: { entries: full.entries, chunks: full.chunks, rawBytes: full.rawBytes, bytes: full.bytes.length, sha256: full.sha256 },

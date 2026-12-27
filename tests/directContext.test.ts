@@ -284,3 +284,13 @@ test('the current question is shown without its answer, choice or evidence; pack
   assert.deepEqual(directPacket(doc, ask(doc)), plain)
   assert.equal(plain.stats.totalChars <= directBudget.inputChars, true)
 })
+
+test('long sentence windows stay inside both sentence edges and count omitted UTF-16 units', () => {
+  const body = 'A' + 'x'.repeat(299) + '🙂' + 'y'.repeat(500) + '.'
+  const text = 'Before. ' + body + ' After.'
+  const doc = createFile('Edges', text)
+  const line = (start: number, end: number) =>
+    packet(doc, ask(doc, anchorAt(text, start, end))).user.split('\n').find(s => s.startsWith('原句['))
+  assert.equal(line(8, 9), '原句[8,811)：' + body.slice(0, 302) + '«…省略 501 字符…»')
+  assert.equal(line(809, 811), '原句[8,811)：«…省略 501 字符…»' + body.slice(501))
+})

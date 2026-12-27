@@ -257,3 +257,16 @@ test('host wiring: the runner appears only with both services, may arrive later 
   fiber()
   assert.equal(late.direct, null, 'and is withdrawn when a service goes away')
 })
+
+test('the stream stops on the first excess unit across blocks including separators', async () => {
+  const signal = new AbortController().signal
+  for (const last of [block(1, 'B'), delta(1, 'B')]) {
+    const chunks = [delta(2, '🙂'), block(2, '🙂'), last]
+    const edge = fake([...chunks, finish('stop')])
+    const result = await directCall(edge.deps, packet, signal, { maxChars: 4 })
+    assert.ok(result.ok && result.text === 'B\n🙂')
+    const over = fake([...chunks, finish('error')])
+    assert.equal(failure(await directCall(over.deps, packet, signal, { maxChars: 3 })).stage, 'truncated')
+    assert.equal(over.log.released, 1)
+  }
+})

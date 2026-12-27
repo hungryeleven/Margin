@@ -142,3 +142,17 @@ test('the host answers nulls for a missing or damaged list, warns once, and serv
     await assert.rejects(openDictionary(join(dir, 'broken.bin')), /无效/)
   } finally { console.warn = original; await rm(dir, { recursive: true, force: true }) }
 })
+
+test('offline candidates respect the host limit independently without truncation', async () => {
+  const { provider, calls } = spy(words => words.map(word => entry(word)))
+  setOfflineProvider(provider)
+  try {
+    const edge = 'a'.repeat(120), long = edge + 'b'
+    assert.deepEqual(await offlineLookup(edge, long), entry(edge))
+    assert.deepEqual(await offlineLookup(long, 'Took'), entry('took'))
+    const stem = 'a'.repeat(118)
+    assert.deepEqual(await offlineLookup(long, stem + ' … b'), entry(stem + ' b'))
+    assert.equal(await offlineLookup(long, long), null)
+    assert.deepEqual(calls, [[edge], ['took'], [stem + ' b']])
+  } finally { setOfflineProvider(undefined) }
+})

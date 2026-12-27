@@ -115,15 +115,17 @@ function sentence(text: string, start: number, end: number): Range {
     const at = line.start + m.index! + m[0].length
     if (m.index! + line.start < start && at <= start) {
       from = Math.min(start, Math.max(from, /\s/u.test(text[at] ?? '') ? at + 1 : at))
-    } else if (m.index! + line.start >= end) { to = at; break }
+    } else if (at >= end) { to = at; break }
   }
   return { start: floor(text, from), end: ceil(text, to) }
 }
 function sentenceLine(text: string, start: number, end: number) {
   const s = sentence(text, start, end), body = text.slice(s.start, s.end)
   if (body.length <= 700) return `原句[${s.start},${s.end})：${body}\n`
-  const w = window(text, start - 300, end + 300)
-  return `原句[${s.start},${s.end})：${omitted(w.start - s.start)}${text.slice(w.start, w.end)}${omitted(s.end - w.end)}\n`
+  const w = window(text, Math.max(s.start, start - 300), Math.min(s.end, end + 300))
+  const before = w.start > s.start ? omitted(w.start - s.start) : ''
+  const after = w.end < s.end ? omitted(s.end - w.end) : ''
+  return `原句[${s.start},${s.end})：${before}${text.slice(w.start, w.end)}${after}\n`
 }
 function contextLines(text: string, p: Range) {
   const { prefix, suffix } = anchorAt(text, p.start, p.end)
