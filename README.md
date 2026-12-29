@@ -1,5 +1,7 @@
 <div align="center">
 
+![Margin 项目横幅](assets/readme-banner.svg)
+
 # Margin
 
 **读懂英语原文，留下自己的思考。**
@@ -11,12 +13,13 @@ An AI-assisted English reading workspace for independent learners.
 [![Release](https://img.shields.io/github/v/release/hungryeleven/Margin?color=236452&style=flat-square)](https://github.com/hungryeleven/Margin/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-236452?style=flat-square)](LICENSE)
 
-**[↓ 下载最新版](https://github.com/hungryeleven/Margin/releases/latest)**　·　[使用指南](docs/使用指南.md)　·　[路线图](ROADMAP.md)　·　[更新记录](CHANGELOG.md)
+**[↓ 下载最新版](https://github.com/hungryeleven/Margin/releases/latest)**　·　[开始使用](#start)　·　[使用指南](docs/使用指南.md)　·　[路线图](ROADMAP.md)　·　[文档](#docs)
 
 ![Margin 逐题阅读工作台](docs/images/task.png)
 
 </div>
 
+<a id="start"></a>
 ## 开始阅读
 
 选择适合你的使用方式。普通阅读不需要 AI，也不需要注册。
@@ -38,7 +41,13 @@ An AI-assisted English reading workspace for independent learners.
 
 </details>
 
-## 不替你读，而是帮你读
+## 阅读工作流
+
+**导入文章 → 独立阅读与标注 → 按需查词 / 提问 → 逐题作答 → 复盘与积累。**
+
+想读一篇文章，就用离线版；需要原位 AI 伴读，再选择 DSH 插件。普通阅读无需模型调用。
+
+## 功能一览
 
 | 先独立理解 | 再处理难点 |
 | --- | --- |
@@ -57,6 +66,7 @@ An AI-assisted English reading workspace for independent learners.
 
 > 页面中的 AI 伴读及复盘截图采用隔离示例回复。
 
+<a id="docs"></a>
 ## 文档
 
 | 使用 Margin | 开发与参与 |
